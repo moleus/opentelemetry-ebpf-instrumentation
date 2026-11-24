@@ -174,7 +174,8 @@ static __always_inline void tcp_capture_append(tcp_req_t *req, call_protocol_arg
     }
 
     req->len += len;
-    req->req_len = req->len;
+    // the bytes read for the request, not the bytes captured
+    req->req_len += len;
     tcp_send_large_buffer(req,
                           &args->pid_conn,
                           (void *)args->u_buf,
