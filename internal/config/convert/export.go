@@ -303,6 +303,7 @@ func captureRuntimes(cfg *obi.Config) schema.CaptureRuntimes {
 			Enabled:               !cfg.Discovery.SkipGoSpecificTracers,
 			ChannelLinks:          &goChannelLinks,
 			InferServiceNamespace: &inferServiceNamespace,
+			MaxPclntabSize:        uint64(cfg.Discovery.GoMaxPclntabSize),
 		},
 		NodeJS: schema.Runtime{
 			Enabled: cfg.NodeJS.Enabled,
