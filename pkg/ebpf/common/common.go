@@ -340,6 +340,8 @@ type pendingGoHTTPClientKey struct {
 type EBPFParseContext struct {
 	protocolDebug               bool
 	tcpMultiplex                tcpMultiplex
+	goHTTPMaxBufferedBytes      int
+	largeBufferDroppedBytes     func(uint64)
 	h2c                         *lru.Cache[uint64, *h2Connection]
 	redisDBCache                *simplelru.LRU[BpfConnectionInfoT, int]
 	couchbaseBucketCache        *simplelru.LRU[BpfConnectionInfoT, CouchbaseBucketInfo]
@@ -438,15 +440,15 @@ func isASCIIDecimal(field []byte) bool {
 }
 
 // NewParseContext registers the userspace decoders selected for traces or metrics.
-func (ctx *EBPFEventContext) NewParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter) *EBPFParseContext {
-	parseCtx := NewEBPFParseContext(cfg, spansChan, filter)
+func (ctx *EBPFEventContext) NewParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter, onLargeBufferDrop ...func(uint64)) *EBPFParseContext {
+	parseCtx := NewEBPFParseContext(cfg, spansChan, filter, onLargeBufferDrop...)
 	if ctx.Instrumentations.ISO8583Enabled() {
 		parseCtx.tcpMultiplex.protocols = []tcpMultiplexProtocol{iso8583Protocol}
 	}
 	return parseCtx
 }
 
-func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter) *EBPFParseContext {
+func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.Span], filter ServiceFilter, onLargeBufferDrop ...func(uint64)) *EBPFParseContext {
 	var (
 		err                        error
 		protocolDebug              bool
@@ -532,6 +534,14 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 
 		dnsEvents = expirable.NewLRU(1024, dnsEventExpireHandler(emitSpans), cfg.DNSRequestTimeout)
 	}
+	var largeBufferDroppedBytes func(uint64)
+	if len(onLargeBufferDrop) > 0 {
+		largeBufferDroppedBytes = onLargeBufferDrop[0]
+	}
+	var goHTTPMaxBufferedBytes int
+	if cfg != nil {
+		goHTTPMaxBufferedBytes = int(cfg.BufferSizes.HTTP)
+	}
 
 	var httpEnricher *ebpfhttp.HTTPEnricher
 	if payloadExtraction.HTTP.Enrichment.Enabled {
@@ -548,6 +558,8 @@ func NewEBPFParseContext(cfg *config.EBPFTracer, spansChan *msg.Queue[[]request.
 
 	parseCtx := &EBPFParseContext{
 		protocolDebug:              protocolDebug,
+		goHTTPMaxBufferedBytes:     goHTTPMaxBufferedBytes,
+		largeBufferDroppedBytes:    largeBufferDroppedBytes,
 		h2c:                        h2c,
 		redisDBCache:               redisDBCache,
 		couchbaseBucketCache:       couchbaseBucketCache,
