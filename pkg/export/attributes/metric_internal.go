@@ -37,6 +37,7 @@ type InternalMetrics struct {
 	QueueLength              Name
 	LargeBufferDroppedBytes  Name
 	TraceSpansDropped        Name
+	KubePodEventsDropped     Name
 }
 
 // NewInternalMetrics builds names at call time, so an overridden VendorPrefix applies.
@@ -138,6 +139,11 @@ func NewInternalMetrics(prefix string) InternalMetrics {
 		}),
 		TraceSpansDropped: metric(Name{
 			OTEL: prefix + ".otel.trace.spans.dropped",
+			Unit: "1",
+			Type: InstrumentCounter,
+		}),
+		KubePodEventsDropped: metric(Name{
+			OTEL: prefix + ".kube.pod.events.dropped",
 			Unit: "1",
 			Type: InstrumentCounter,
 		}),
