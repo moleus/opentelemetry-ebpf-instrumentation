@@ -23,6 +23,10 @@ jobs:
             ratio: "0"
             features: "application_red, application_service_graph, application_span_otel"
             collector: "no"
+          - variant: no-export
+            ratio: "0"
+            features: "application_red, application_service_graph, application_span_otel"
+            collector: "no"
           - variant: network
             ratio: "0"
             features: "application_red, application_service_graph, application_span_otel, network, network_inter_zone"
@@ -58,7 +62,10 @@ jobs:
             network="network:\n      cidrs:\n        - {cidr: ${pods}, name: cluster-a-pods}\n        - {cidr: 10.96.0.0/12, name: cluster-a-services}\n        - {cidr: 1.1.1.0/24, name: cluster-b}\n        - {cidr: 0.0.0.0/0, name: internet}"
           fi
           sed -e "s#__IMAGE__#${IMAGE}#" -e "s#__RATIO__#${RATIO}#" -e "s#__FEATURES__#${FEATURES}#" -e "s#__NETWORK__#${network}#" lab/graph/obi.yaml > /tmp/obi.yaml
-          grep -n -A8 'features:' /tmp/obi.yaml | head -30
+          if [ "$VARIANT" = no-export ]; then
+            sed -i '/^    otel_traces_export:/,/^      instrumentations: \[http, kafka\]/d' /tmp/obi.yaml
+          fi
+          sed -n '/obi-config.yml:/,/^---/p' /tmp/obi.yaml
           kubectl apply -f /tmp/obi.yaml
           [ "$COLLECTOR" = yes ] && kubectl apply -f lab/graph/otelcol.yaml
           kubectl -n obi rollout status ds/obi --timeout=300s
