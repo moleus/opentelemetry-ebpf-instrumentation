@@ -48,7 +48,7 @@ jobs:
           kubectl -n orders rollout status deploy/backend --timeout=180s
           kubectl -n shop rollout status deploy/frontend deploy/producer --timeout=180s
           kubectl -n billing rollout status deploy/consumer --timeout=180s
-          kubectl -n legacy rollout status deploy/monolith --timeout=180s
+          kubectl -n legacy rollout status deploy/monolith deploy/monolith-java --timeout=180s
       - name: OBI
         env:
           RATIO: ${{ matrix.ratio }}

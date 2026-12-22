@@ -150,3 +150,34 @@ spec:
         - name: monolith
           image: edenhill/kcat:1.7.1
           command: ["sh", "-c", "while true; do kcat -b kafka-0.kafka.kafka.svc.cluster.local:9092 -G legacy.monolith orders.created; sleep 2; done"]
+---
+# The same reader on the Java client: it uses a newer Fetch version than kcat.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: monolith-java, namespace: legacy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: monolith-java}}
+  template:
+    metadata: {labels: {app: monolith-java}}
+    spec:
+      nodeSelector: {role: apps}
+      containers:
+        - name: monolith-java
+          image: apache/kafka:3.9.1
+          command: ["/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "kafka-0.kafka.kafka.svc.cluster.local:9092", "--topic", "orders.created", "--group", "legacy.java"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reader-java, namespace: billing}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: reader-java}}
+  template:
+    metadata: {labels: {app: reader-java}}
+    spec:
+      nodeSelector: {role: apps}
+      containers:
+        - name: reader-java
+          image: apache/kafka:3.9.1
+          command: ["/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "kafka-0.kafka.kafka.svc.cluster.local:9092", "--topic", "orders.created", "--group", "billing.java"]
