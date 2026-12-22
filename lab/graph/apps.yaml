@@ -181,3 +181,28 @@ spec:
         - name: reader-java
           image: apache/kafka:3.9.1
           command: ["/opt/kafka/bin/kafka-console-consumer.sh", "--bootstrap-server", "kafka-0.kafka.kafka.svc.cluster.local:9092", "--topic", "orders.created", "--group", "billing.java"]
+---
+# A client that a rule forbids: namespace legacy must not call namespace orders.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: intruder, namespace: legacy}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: intruder}}
+  template:
+    metadata: {labels: {app: intruder}}
+    spec:
+      nodeSelector: {role: apps}
+      containers:
+        - name: intruder
+          image: python:3.12-alpine
+          command: ["python3", "-u", "-c"]
+          args:
+            - |
+              import time, urllib.request
+              while True:
+                  try:
+                      urllib.request.urlopen("http://backend.orders:8080/api/items/2", timeout=2).read()
+                  except Exception:
+                      pass
+                  time.sleep(0.2)

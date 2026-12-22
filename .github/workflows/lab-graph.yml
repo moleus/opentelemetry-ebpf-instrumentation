@@ -53,6 +53,7 @@ jobs:
           kubectl -n shop rollout status deploy/frontend deploy/producer --timeout=180s
           kubectl -n billing rollout status deploy/consumer --timeout=180s
           kubectl -n legacy rollout status deploy/monolith deploy/monolith-java --timeout=180s
+          kubectl -n legacy rollout status deploy/intruder --timeout=180s
       - name: OBI
         env:
           RATIO: ${{ matrix.ratio }}
@@ -86,6 +87,9 @@ jobs:
         env:
           VARIANT: ${{ matrix.variant }}
         run: lab/graph/report.sh "$VARIANT"
+      - name: Isolation and rollback
+        if: matrix.variant == 'metrics-only'
+        run: lab/graph/isolate.sh
       - name: Span storage
         if: matrix.variant == 'storage'
         run: |
