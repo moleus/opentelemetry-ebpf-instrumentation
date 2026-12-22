@@ -65,6 +65,9 @@ data:
     ebpf:
       context_propagation: disabled
       track_request_headers: true
+      buffer_sizes: {http: 8192, kafka: 8192}
+      maps_config:
+        global_scale_factor: -2
     __NETWORK__
 ---
 apiVersion: apps/v1
