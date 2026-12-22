@@ -1,0 +1,71 @@
+# Lab: what OBI exports as metrics with and without trace export, and network flows with named CIDRs.
+name: lab-graph
+on:
+  push:
+    branches: ['lab-graph']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: traces
+            ratio: "1"
+            features: "application_red, application_service_graph, application_span_otel"
+            collector: "yes"
+          - variant: metrics-only
+            ratio: "0"
+            features: "application_red, application_service_graph, application_span_otel"
+            collector: "no"
+          - variant: network
+            ratio: "0"
+            features: "application_service_graph, network, network_inter_zone"
+            collector: "no"
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Kernel
+        run: uname -r
+      - name: Cluster
+        run: kind create cluster --config lab/graph/kind.yaml --wait 120s
+      - name: Applications
+        run: |
+          kubectl apply -f lab/graph/apps.yaml
+          kubectl -n kafka rollout status statefulset/kafka --timeout=300s
+          kubectl -n orders rollout status deploy/backend --timeout=180s
+          kubectl -n shop rollout status deploy/frontend deploy/producer --timeout=180s
+          kubectl -n billing rollout status deploy/consumer --timeout=180s
+          kubectl -n legacy rollout status deploy/monolith --timeout=180s
+      - name: OBI
+        env:
+          RATIO: ${{ matrix.ratio }}
+          FEATURES: ${{ matrix.features }}
+          VARIANT: ${{ matrix.variant }}
+          COLLECTOR: ${{ matrix.collector }}
+        run: |
+          network=""
+          if [ "$VARIANT" = network ]; then
+            pods=$(kubectl get nodes -o jsonpath='{.items[0].spec.podCIDR}' | sed -E 's#\.[0-9]+\.[0-9]+/[0-9]+#.0.0/16#')
+            network="network:\n      cidrs:\n        - {cidr: ${pods}, name: cluster-a-pods}\n        - {cidr: 10.96.0.0/12, name: cluster-a-services}\n        - {cidr: 1.1.1.0/24, name: cluster-b}\n        - {cidr: 0.0.0.0/0, name: internet}"
+          fi
+          sed -e "s#__IMAGE__#${IMAGE}#" -e "s#__RATIO__#${RATIO}#" -e "s#__FEATURES__#${FEATURES}#" -e "s#__NETWORK__#${network}#" lab/graph/obi.yaml > /tmp/obi.yaml
+          grep -n -A8 'features:' /tmp/obi.yaml | head -30
+          kubectl apply -f /tmp/obi.yaml
+          [ "$COLLECTOR" = yes ] && kubectl apply -f lab/graph/otelcol.yaml
+          kubectl -n obi rollout status ds/obi --timeout=300s
+      - name: Report
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: lab/graph/report.sh "$VARIANT"
+      - name: OBI log tail
+        if: always()
+        run: kubectl -n obi logs ds/obi --all-pods=true --tail=60 | cut -c1-400
