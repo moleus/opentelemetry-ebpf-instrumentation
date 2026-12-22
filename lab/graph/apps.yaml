@@ -52,16 +52,19 @@ spec:
       nodeSelector: {role: apps}
       containers:
         - name: frontend
-          image: curlimages/curl:8.11.1
-          command: ["sh", "-c"]
+          image: python:3.12-alpine
+          command: ["python3", "-u", "-c"]
           args:
             - |
-              while true; do
-                curl -s -o /dev/null -m 3 http://backend.orders:8080/api/items/1
-                curl -s -o /dev/null -m 3 http://example.com/
-                curl -s -o /dev/null -m 3 http://1.1.1.1/
-                sleep 0.2
-              done
+              import time, urllib.request
+              urls = ["http://backend.orders:8080/api/items/1", "http://example.com/", "http://1.1.1.1/"]
+              while True:
+                  for u in urls:
+                      try:
+                          urllib.request.urlopen(u, timeout=3).read()
+                      except Exception:
+                          pass
+                  time.sleep(0.2)
 ---
 apiVersion: apps/v1
 kind: StatefulSet

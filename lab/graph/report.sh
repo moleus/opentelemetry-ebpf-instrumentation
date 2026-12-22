@@ -34,8 +34,13 @@ echo "## network series total"
 fetch 9465 | grep -cE '^[^ ]* obi_network'
 echo "## agent spans"
 fetch 9466 | grep -E '^[^ ]* obi_agent_spans_(exported|dropped)_total'
-echo "## collector accepted spans"
-kubectl -n obi get deploy otelcol >/dev/null 2>&1 && kubectl -n obi exec deploy/otelcol -- wget -qO- http://localhost:8888/metrics 2>/dev/null | grep -E '^otelcol_receiver_accepted_spans' || echo "no collector in this variant"
+echo "## spans seen by the collector: service, kind, name, client and server address"
+kubectl -n obi get deploy otelcol >/dev/null 2>&1 && kubectl -n obi logs deploy/otelcol --tail=-1 2>/dev/null | awk '
+  /service.name: Str/ {svc=$NF} /^ *Name *:/ {name=$NF} /^ *Kind *:/ {kind=$NF}
+  /client.address: Str/ {ca=$NF} /server.address: Str/ {sa=$NF} /messaging.destination.name: Str/ {t=$NF}
+  /messaging.operation.name: Str/ {op=$NF}
+  /^Span #|^ResourceSpans #/ {if (name!="") print svc, kind, name, "client=" ca, "server=" sa, "topic=" t, "op=" op; name="";ca="";sa="";t="";op=""}
+' | sort | uniq -c | sort -rn | head -40
 echo "## obi log: warnings and errors (last 40)"
 kubectl -n obi logs ds/obi --all-pods=true --tail=-1 2>/dev/null | grep -Ei 'level=(warn|error)' | cut -c1-300 | sort | uniq -c | sort -rn | head -40
 echo "## restarts"

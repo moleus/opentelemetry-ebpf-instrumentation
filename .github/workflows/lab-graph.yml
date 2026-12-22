@@ -25,7 +25,7 @@ jobs:
             collector: "no"
           - variant: network
             ratio: "0"
-            features: "application_service_graph, network, network_inter_zone"
+            features: "application_red, application_service_graph, application_span_otel, network, network_inter_zone"
             collector: "no"
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
