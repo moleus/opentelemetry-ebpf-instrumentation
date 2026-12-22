@@ -69,6 +69,10 @@ jobs:
           kubectl apply -f /tmp/obi.yaml
           [ "$COLLECTOR" = yes ] && kubectl apply -f lab/graph/otelcol.yaml
           kubectl -n obi rollout status ds/obi --timeout=300s
+      - name: Reconnect the readers that OBI does not instrument
+        run: |
+          kubectl -n legacy rollout restart deploy/monolith deploy/monolith-java
+          kubectl -n legacy rollout status deploy/monolith deploy/monolith-java --timeout=180s
       - name: Report
         env:
           VARIANT: ${{ matrix.variant }}
