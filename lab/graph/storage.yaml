@@ -1,0 +1,116 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: clickhouse-init, namespace: obi}
+data:
+  init.sql: |
+    CREATE DATABASE IF NOT EXISTS otel;
+    CREATE TABLE IF NOT EXISTS otel.otel_traces (
+        Timestamp DateTime64(9) CODEC(Delta, ZSTD(1)),
+        TraceId String CODEC(ZSTD(1)),
+        SpanId String CODEC(ZSTD(1)),
+        ParentSpanId String CODEC(ZSTD(1)),
+        TraceState String CODEC(ZSTD(1)),
+        SpanName LowCardinality(String) CODEC(ZSTD(1)),
+        SpanKind LowCardinality(String) CODEC(ZSTD(1)),
+        ServiceName LowCardinality(String) CODEC(ZSTD(1)),
+        ResourceAttributes Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+        ScopeName String CODEC(ZSTD(1)),
+        ScopeVersion String CODEC(ZSTD(1)),
+        SpanAttributes Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+        Duration UInt64 CODEC(ZSTD(1)),
+        StatusCode LowCardinality(String) CODEC(ZSTD(1)),
+        StatusMessage String CODEC(ZSTD(1)),
+        Events Nested (
+            Timestamp DateTime64(9),
+            Name LowCardinality(String),
+            Attributes Map(LowCardinality(String), String)
+        ) CODEC(ZSTD(1)),
+        Links Nested (
+            TraceId String,
+            SpanId String,
+            TraceState String,
+            Attributes Map(LowCardinality(String), String)
+        ) CODEC(ZSTD(1)),
+        Namespace LowCardinality(String) MATERIALIZED ResourceAttributes['k8s.namespace.name'] CODEC(ZSTD(1)),
+        INDEX idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1,
+        INDEX idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+        INDEX idx_res_attr_value mapValues(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+        INDEX idx_span_attr_key mapKeys(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+        INDEX idx_span_attr_value mapValues(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1,
+        INDEX idx_duration Duration TYPE minmax GRANULARITY 1
+    )
+    ENGINE = MergeTree
+    PARTITION BY toStartOfHour(Timestamp)
+    ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))
+    SETTINGS index_granularity = 8192;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: clickhouse, namespace: obi}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: clickhouse}}
+  template:
+    metadata: {labels: {app: clickhouse}}
+    spec:
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:latest
+          env:
+            - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
+          volumeMounts: [{name: init, mountPath: /docker-entrypoint-initdb.d}]
+          readinessProbe:
+            exec: {command: ["clickhouse-client", "-q", "EXISTS TABLE otel.otel_traces"]}
+            periodSeconds: 5
+      volumes: [{name: init, configMap: {name: clickhouse-init}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse, namespace: obi}
+spec:
+  selector: {app: clickhouse}
+  ports: [{port: 9000}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: otelcol, namespace: obi}
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: 0.0.0.0:4317}
+    processors:
+      batch: {send_batch_size: 1000, timeout: 5s}
+    exporters:
+      clickhouse:
+        endpoint: tcp://clickhouse.obi:9000
+        database: otel
+        traces_table_name: otel_traces
+        create_schema: false
+    service:
+      pipelines:
+        traces: {receivers: [otlp], processors: [batch], exporters: [clickhouse]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: otelcol, namespace: obi}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: otelcol}}
+  template:
+    metadata: {labels: {app: otelcol}}
+    spec:
+      containers:
+        - name: otelcol
+          image: otel/opentelemetry-collector-contrib:latest
+          args: ["--config=/etc/otelcol/config.yaml"]
+          volumeMounts: [{name: config, mountPath: /etc/otelcol}]
+      volumes: [{name: config, configMap: {name: otelcol}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: otelcol, namespace: obi}
+spec:
+  selector: {app: otelcol}
+  ports: [{name: otlp, port: 4317}]

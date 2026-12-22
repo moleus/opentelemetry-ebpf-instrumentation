@@ -23,6 +23,10 @@ jobs:
             ratio: "0"
             features: "application_red, application_service_graph, application_span_otel"
             collector: "no"
+          - variant: storage
+            ratio: "1"
+            features: "application_red, application_service_graph, application_span_otel"
+            collector: "storage"
           - variant: no-export
             ratio: "0"
             features: "application_red, application_service_graph, application_span_otel"
@@ -67,7 +71,12 @@ jobs:
           fi
           sed -n '/obi-config.yml:/,/^---/p' /tmp/obi.yaml
           kubectl apply -f /tmp/obi.yaml
-          [ "$COLLECTOR" = yes ] && kubectl apply -f lab/graph/otelcol.yaml
+          if [ "$COLLECTOR" = yes ]; then kubectl apply -f lab/graph/otelcol.yaml; fi
+          if [ "$COLLECTOR" = storage ]; then
+            kubectl apply -f lab/graph/storage.yaml
+            kubectl -n obi rollout status deploy/clickhouse --timeout=300s
+            kubectl -n obi rollout status deploy/otelcol --timeout=180s
+          fi
           kubectl -n obi rollout status ds/obi --timeout=300s
       - name: Reconnect the readers that OBI does not instrument
         run: |
@@ -77,6 +86,26 @@ jobs:
         env:
           VARIANT: ${{ matrix.variant }}
         run: lab/graph/report.sh "$VARIANT"
+      - name: Span storage
+        if: matrix.variant == 'storage'
+        run: |
+          q() { kubectl -n obi exec deploy/clickhouse -- clickhouse-client -q "$1"; }
+          for i in $(seq 1 36); do
+            n=$(q "SELECT count() FROM otel.otel_traces" 2>/dev/null || echo 0)
+            echo "spans stored: $n"
+            [ "${n:-0}" -ge 60000 ] && break
+            sleep 10
+          done
+          q "OPTIMIZE TABLE otel.otel_traces FINAL"
+          echo "## table"
+          q "SELECT sum(rows) AS spans, sum(bytes_on_disk) AS disk, sum(data_compressed_bytes) AS data, sum(data_uncompressed_bytes) AS raw, round(sum(bytes_on_disk)/sum(rows),1) AS bytes_per_span, round(sum(data_uncompressed_bytes)/sum(rows),1) AS raw_per_span FROM system.parts WHERE active AND database='otel' AND table='otel_traces' FORMAT Vertical"
+          echo "## columns"
+          q "SELECT name, sum(data_compressed_bytes) AS c, sum(data_uncompressed_bytes) AS u FROM system.columns WHERE database='otel' AND table='otel_traces' GROUP BY name ORDER BY c DESC LIMIT 12 FORMAT TSV"
+          echo "## indexes"
+          q "SELECT name, data_compressed_bytes FROM system.data_skipping_indices WHERE database='otel' AND table='otel_traces' FORMAT TSV"
+          echo "## kinds"
+          q "SELECT ServiceName, SpanKind, count() FROM otel.otel_traces GROUP BY 1,2 ORDER BY 3 DESC LIMIT 15 FORMAT TSV"
+          kubectl -n obi logs deploy/otelcol --tail=15 | cut -c1-300
       - name: OBI log tail
         if: always()
         run: kubectl -n obi logs ds/obi --all-pods=true --tail=60 | cut -c1-400
