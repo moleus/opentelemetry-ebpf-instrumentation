@@ -8,6 +8,8 @@ import time
 
 SIZE = 100 * 1024 * 1024
 IMAGE = os.environ["IMAGE"]
+CACHE = os.environ.get("CACHE") == "1"
+ONLY = os.environ.get("ONLY")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -62,7 +64,7 @@ def start_outside():
 
 def deploy(image, network):
     block = "".join(f"      {line}\n" for line in network)
-    manifest = open(f"{HERE}/obi.yaml").read().replace("__IMAGE__", image).replace("__NETWORK__\n", block)
+    manifest = open(f"{HERE}/obi.yaml").read().replace("__IMAGE__", image).replace("__CACHE__", "cache.obi:50055" if CACHE else "").replace("__NETWORK__\n", block)
     kubectl("-n", "obi", "delete", "ds", "obi", "--ignore-not-found", "--wait=true", check=False)
     kubectl("-n", "obi", "wait", "--for=delete", "pod", "-l", "app=obi", "--timeout=120s", check=False)
     kubectl("apply", "-f", "-", data=manifest)
@@ -109,6 +111,9 @@ ZONE = "obi_network_inter_zone_bytes_total"
 
 
 def zones():
+    if CACHE:
+        kubectl("apply", "-f", f"{HERE}/cache.yaml")
+        kubectl("-n", "obi", "rollout", "status", "deploy/cache", "--timeout=300s")
     deploy(IMAGE, [])
     src = ("shop", pod("shop", "sender-cross")[0])
     dst_ip = pod("orders", "sink-cross")[1]
@@ -143,6 +148,11 @@ def zones():
     kubectl("-n", "obi", "rollout", "status", "ds/hostpods", "--timeout=180s")
     time.sleep(10)
     phase("4. the hostNetwork pods were restarted", 9004)
+    if CACHE:
+        kubectl("-n", "obi", "rollout", "restart", "deploy/cache")
+        kubectl("-n", "obi", "rollout", "status", "deploy/cache", "--timeout=180s")
+        time.sleep(30)
+        phase("5. the metadata cache restarted and the agents reconnected", 9000)
 
 
 TC = "source: tc"
@@ -170,7 +180,8 @@ def dedup():
     ips = {k: pod("orders", f"sink-{k}")[1] for k in ("cross", "same", "in")}
     ips["ext"] = outside
     rows = []
-    for title, network in CONFIGS:
+    rule_rows = []
+    for title, network in [c for c in CONFIGS if not ONLY or c[0] in ONLY.split(";")]:
         deploy(IMAGE, network)
         ref, procs = {}, {}
         for k in ("cross", "same", "ext", "in"):
@@ -196,11 +207,19 @@ def dedup():
                 own = total(series, FLOW, dst_address=ips[k], dst_port="9000", k8s_src_owner_name="sender-ext")
                 row.append(f"{own / ref[k]:.2f}")
         rows.append(row)
+        # Keep a series only if the source node reported it; a source without a node has one reporter.
+        kept = [s for s in series if not s[2].get("k8s_src_node_ip") or s[2]["k8s_src_node_ip"] == s[2].get("obi_ip")]
+        rule = [total(kept, FLOW, dst_address=ips[k], dst_port="9000") / ref[k] for k in ("cross", "same", "ext", "in")]
+        own = total(kept, FLOW, dst_address=ips["ext"], dst_port="9000", k8s_src_owner_name="sender-ext") / ref["ext"]
+        rule_rows.append([title] + [f"{v:.2f}" for v in rule[:3] + [own] + rule[3:]])
     print("\n## metric bytes / reference bytes")
     print("| config | pod->pod other node | pod->pod same node | pod->external, all series | "
           "pod->external, series with the pod as source | external->pod |")
     print("|---|---|---|---|---|---|")
     for row in rows:
+        print("| " + " | ".join(row) + " |")
+    print("\n## the same, keeping only series reported by the source node (obi.ip == k8s.src.node.ip)")
+    for row in rule_rows:
         print("| " + " | ".join(row) + " |")
 
 

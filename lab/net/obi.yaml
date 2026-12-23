@@ -35,7 +35,7 @@ data:
         cluster_name: lab
       select:
         obi_network_flow_bytes:
-          include: [k8s.cluster.name, src.address, dst.address, dst.port, src.zone, dst.zone, k8s.src.namespace, k8s.src.owner.name, k8s.dst.namespace, k8s.dst.owner.name, k8s.src.node.name, k8s.dst.node.name]
+          include: [k8s.cluster.name, src.address, dst.address, dst.port, src.zone, dst.zone, k8s.src.namespace, k8s.src.owner.name, k8s.dst.namespace, k8s.dst.owner.name, k8s.src.node.name, k8s.dst.node.name, k8s.src.node.ip, obi.ip]
         obi_network_inter_zone_bytes:
           include: [k8s.cluster.name, src.zone, dst.zone, src.cidr, dst.cidr, k8s.src.namespace, k8s.src.owner.name, k8s.dst.namespace, k8s.dst.owner.name, dst.port]
     metrics:
@@ -69,6 +69,7 @@ spec:
           securityContext: {privileged: true, runAsUser: 0}
           env:
             - {name: OTEL_EBPF_KUBE_METADATA_ENABLE, value: "true"}
+            - {name: OTEL_EBPF_KUBE_META_CACHE_ADDRESS, value: "__CACHE__"}
           volumeMounts:
             - {name: config, mountPath: /config, readOnly: true}
             - {name: tracefs, mountPath: /sys/kernel/tracing, readOnly: true}
