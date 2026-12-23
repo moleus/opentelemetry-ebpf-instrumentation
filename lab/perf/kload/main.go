@@ -1,0 +1,80 @@
+// kload is a Kafka producer or consumer group member on a Go client, at a constant rate.
+// Arguments: library (sarama, kafkago), role (producer, consumer), topic, group.
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"time"
+
+	"github.com/IBM/sarama"
+	"github.com/segmentio/kafka-go"
+)
+
+const (
+	broker = "kafka-0.kafka.kafka.svc.cluster.local:9092"
+	period = 10 * time.Millisecond // 100 messages per second
+)
+
+type handler struct{}
+
+func (handler) Setup(sarama.ConsumerGroupSession) error   { return nil }
+func (handler) Cleanup(sarama.ConsumerGroupSession) error { return nil }
+
+func (handler) ConsumeClaim(s sarama.ConsumerGroupSession, c sarama.ConsumerGroupClaim) error {
+	for m := range c.Messages() {
+		s.MarkMessage(m, "")
+	}
+	return nil
+}
+
+func main() {
+	lib, role, topic, group := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
+	ctx := context.Background()
+	value := make([]byte, 512)
+
+	cfg := sarama.NewConfig()
+	cfg.Version = sarama.V3_6_0_0
+	cfg.ClientID = lib + "-" + role
+	cfg.Producer.Return.Successes = true
+
+	switch lib + " " + role {
+	case "sarama producer":
+		p, err := sarama.NewSyncProducer([]string{broker}, cfg)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for range time.Tick(period) {
+			if _, _, err := p.SendMessage(&sarama.ProducerMessage{Topic: topic, Value: sarama.ByteEncoder(value)}); err != nil {
+				log.Print(err)
+			}
+		}
+	case "sarama consumer":
+		g, err := sarama.NewConsumerGroup([]string{broker}, group, cfg)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for {
+			if err := g.Consume(ctx, []string{topic}, handler{}); err != nil {
+				log.Fatal(err)
+			}
+		}
+	case "kafkago producer":
+		w := &kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, BatchTimeout: time.Millisecond, AllowAutoTopicCreation: true}
+		for range time.Tick(period) {
+			if err := w.WriteMessages(ctx, kafka.Message{Value: value}); err != nil {
+				log.Print(err)
+			}
+		}
+	case "kafkago consumer":
+		r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic, MaxWait: 500 * time.Millisecond})
+		for {
+			if _, err := r.ReadMessage(ctx); err != nil {
+				log.Fatal(err)
+			}
+		}
+	default:
+		log.Fatal("unknown mode")
+	}
+}

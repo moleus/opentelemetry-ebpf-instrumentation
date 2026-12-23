@@ -1,0 +1,63 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: obi}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: obi, namespace: obi}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: obi}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "nodes"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: obi}
+subjects: [{kind: ServiceAccount, name: obi, namespace: obi}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: obi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: otelcol, namespace: obi}
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: 0.0.0.0:4317}
+    exporters:
+      nop: {}
+    service:
+      pipelines:
+        traces: {receivers: [otlp], exporters: [nop]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: otelcol, namespace: obi}
+spec:
+  selector: {matchLabels: {app: otelcol}}
+  template:
+    metadata: {labels: {app: otelcol}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: lab-control-plane}
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: otelcol
+          image: otel/opentelemetry-collector:0.130.0
+          args: ["--config=/etc/otelcol/config.yaml"]
+          volumeMounts: [{name: config, mountPath: /etc/otelcol}]
+      volumes: [{name: config, configMap: {name: otelcol}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: otelcol, namespace: obi}
+spec:
+  selector: {app: otelcol}
+  ports: [{name: otlp, port: 4317}]
