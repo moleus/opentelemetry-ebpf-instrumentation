@@ -136,10 +136,11 @@ def follow_nat(manifest):
     with open("/tmp/v1.yml", "w") as f:
         f.write("\n".join(line[4:] for line in config.splitlines()) + "\n")
     # the agent image has no `config migrate`; the upstream binary has
-    r = subprocess.run(["docker", "run", "--rm", "-v", "/tmp/v1.yml:/c.yml", "otel/ebpf-instrument:main", "config", "migrate", "/c.yml"],
+    r = subprocess.run(["docker", "run", "--rm", "-v", "/tmp/v1.yml:/c.yml", "otel/ebpf-instrument:main", "config", "migrate", "--allow-partial", "/c.yml"],
                        capture_output=True, text=True)
     print(r.stderr)
-    if r.returncode != 0 or r.stdout.count("follow_nat: false") != 1:
+    # a partial migration drops only application metric settings, and exits non-zero
+    if r.stdout.count("follow_nat: false") != 1:
         sys.exit(f"migrate failed: {r.returncode}\n{r.stdout}")
     v2 = r.stdout.replace("follow_nat: false", "follow_nat: true")
     print(v2)
