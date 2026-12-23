@@ -94,6 +94,7 @@ def ratio(r, limit=200):
 
 
 RED, GRAPH, SPAN, NET = "application_red", "application_service_graph", "application_span_otel", "network"
+CONN = "application_service_graph_connection_info"
 VARIANTS = {
     "none": [],
     "base": [],
@@ -130,7 +131,22 @@ VARIANTS = {
     "ratio01": [ratio(0.1)],
     "ratio1": [ratio(1)],
     "ratio1-nolimit": [ratio(1, 1000000)],
+    "conninfo": [features(RED, GRAPH, CONN, NET)],
+    "http0": [cfg("ebpf.buffer_sizes", {"kafka": 8192})],
 }
+# The settings that saved CPU or memory one by one, together.
+LEAN = [features(RED, GRAPH, CONN, NET), cfg("ebpf.buffer_sizes", {"kafka": 8192}), cfg("ebpf.payload_extraction", DELETE),
+        cfg("ebpf.maps_config.global_scale_factor", -3), cfg("ebpf.batch_length", 1000), cfg("ebpf.wakeup_len", 4000),
+        env("GOGC", "100"), env("GOMAXPROCS", "2")]
+NO_EXPORT = cfg("otel_traces_export", DELETE)
+SKIP_GO = env("OTEL_EBPF_SKIP_GO_SPECIFIC_TRACERS", "true")
+VARIANTS.update({
+    "lean": LEAN + [NO_EXPORT],
+    "lean-go": LEAN + [NO_EXPORT, SKIP_GO],
+    "lean-spans": LEAN + [ratio(0.01)],
+    "lean-maxprocs1": LEAN + [NO_EXPORT, env("GOMAXPROCS", "1")],
+    "skip-go-scale-3": [SKIP_GO, cfg("ebpf.maps_config.global_scale_factor", -3)],
+})
 
 
 def sh(cmd, check=True, timeout=900):
@@ -225,7 +241,8 @@ def host():
     f = [int(x) for x in open("/proc/stat").readline().split()[1:]]
     busy = (sum(f[:8]) - f[3] - f[4]) / os.sysconf("SC_CLK_TCK")
     progs = json.loads(sh("sudo bpftool -j prog show"))
-    return {"t": time.time(), "busy": busy, "bpf": {p["id"]: p.get("run_time_ns", 0) for p in progs}}
+    return {"t": time.time(), "busy": busy, "bpf": {p["id"]: p.get("run_time_ns", 0) for p in progs},
+            "names": {p["id"]: p.get("type", "") + ":" + p.get("name", "") for p in progs}}
 
 
 LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})? (\S+)')
@@ -271,8 +288,9 @@ def check(before, after):
         elif name == "obi_network_flow_bytes_total":
             k = pick(labels, "k8s_src_owner_name", "k8s_dst_owner_name")
             flows[k] = flows.get(k, 0) + delta
-        elif re.match(r"http_(server|client)_request_duration_seconds_count", name):
-            red[name] = red.get(name, 0) + delta
+        elif re.match(r"(http|rpc)_(server|client)_.*duration_seconds_count", name):
+            k = name + "|" + pick(labels, "service_name", "rpc_method")
+            red[k] = red.get(k, 0) + delta
         elif name.startswith("traces_span") and name.endswith(("_total", "_count")):
             spanm[name] = spanm.get(name, 0) + delta
         elif name.startswith("obi_agent_spans"):
@@ -300,6 +318,10 @@ def measure(name, rate, rnd, ips, ip):
     res["node_cores"] = round((h1["busy"] - h0["busy"]) / seconds, 3)
     res["bpf_mcores"] = round(sum(v - h0["bpf"].get(i, 0) for i, v in h1["bpf"].items()) / seconds / 1e6, 1)
     res["latency"] = lat
+    by = {}
+    for i, v in h1["bpf"].items():
+        by[h1["names"][i]] = by.get(h1["names"][i], 0) + (v - h0["bpf"].get(i, 0)) / seconds / 1e6
+    res["bpf_top"] = {k: round(v, 1) for k, v in sorted(by.items(), key=lambda x: -x[1])[:12]}
     if agent:
         cpu = {n: (c1[n]["usage"] - c0[n]["usage"]) / seconds / 1000 for n in NODES}
         res["cpu_m"] = round(sum(cpu.values()), 1)
@@ -309,6 +331,9 @@ def measure(name, rate, rnd, ips, ip):
             res[k] = round((c1["lab-worker"][k] + c1["lab-worker2"][k]) / 2 / MB, 1)
         time.sleep(8)
         res.update(check(before, scrape(ips)))
+        if rate:
+            # The graph counts each request on the client and on the server side.
+            res["graph_ratio"] = {t: round(res["graph"].get("frontend|" + t, 0) / (2 * lat[t]["count"]), 3) for t in lat}
     print("RESULT " + json.dumps(res), flush=True)
     return res
 
@@ -380,6 +405,14 @@ def summary(results):
             part = sum(mine.values()) / sum(ref.values()) if ref else 0
             print(f"{name} {key}: series={len(mine)} base={len(ref)} volume_ratio={part:.3f} "
                   f"lost={lost[:30]} new={new[:12]}")
+    print("\n## Requests seen by the graph / requests made (min over rounds); topics read by the many-topic consumer")
+    for name in NAMES:
+        for rate in RATES:
+            rs = [r for r in results if r["variant"] == name and r["rate"] == rate and "graph_ratio" in r]
+            if rs:
+                print(name, rate, min(min(r["graph_ratio"].values()) for r in rs), sep=" | ")
+        many = {k for k in total(name, "topics") if "process" in k and "multi" in k}
+        print(name, "topics read by the many-topic consumer:", len(many))
     for key in ("graph", "topics", "flows", "red", "spanm", "spans"):
         print(f"\n### {NAMES[1] if NAMES[0] == 'none' else NAMES[0]} {key}")
         for k, v in sorted(total("base", key).items()):

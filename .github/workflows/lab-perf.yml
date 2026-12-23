@@ -11,17 +11,14 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: features, variants: "none,base,no-span,no-red,graph-only,graph-net,no-network", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: http, variants: "base,buf1024,buf0,no-track-headers,no-enrich,routes-wildcard,routes-unset", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: maps, variants: "base,scale-3,scale0,inst-all,skip-go,no-javaagent", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: runtime, variants: "none,base,gogc100,gogc25,maxprocs1,maxprocs2", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: pipeline, variants: "base,wakeup1,wakeup4000,batch1000,high-volume,net-sample10,net-cache30s", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: traces, variants: "base,no-export,ratio001,ratio01,ratio1,net-tc", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
+          - {name: lean, variants: "none,base,lean,lean-go,lean-spans", rounds: "4", rates: "500,2000,5000,20000", duration: "30", profile: "lean,lean-go"}
+          - {name: combos, variants: "base,conninfo,http0,buf0,lean-maxprocs1", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
+          - {name: knobs, variants: "base,skip-go,skip-go-scale-3,maxprocs1,ratio1-nolimit", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4

@@ -34,7 +34,7 @@ kind: Service
 metadata: {name: api-go, namespace: web}
 spec:
   selector: {app: api-go}
-  ports: [{port: 8080}]
+  ports: [{port: 8080, name: http}, {port: 8079, name: grpc}]
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -232,3 +232,84 @@ spec:
           image: lab.local/kload:1
           imagePullPolicy: Never
           args: ["kafkago", "consumer", "orders.kafkago", "billing.kafkago"]
+# gRPC and HTTPS between Go processes that run since before the agent.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grpc-client, namespace: shop}
+spec:
+  selector: {matchLabels: {app: grpc-client}}
+  template:
+    metadata: {labels: {app: grpc-client}}
+    spec:
+      nodeSelector: {role: client}
+      containers:
+        - name: main
+          image: fortio/fortio:1.77.0
+          args: ["load", "-grpc", "-qps", "20", "-c", "2", "-t", "0", "-loglevel", "warning", "api-go.web:8079"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: https-server, namespace: web}
+spec:
+  selector: {matchLabels: {app: https-server}}
+  template:
+    metadata: {labels: {app: https-server}}
+    spec:
+      nodeSelector: {role: server}
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["https", "server"]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: https-server, namespace: web}
+spec:
+  selector: {app: https-server}
+  ports: [{port: 8443}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: https-client, namespace: shop}
+spec:
+  selector: {matchLabels: {app: https-client}}
+  template:
+    metadata: {labels: {app: https-client}}
+    spec:
+      nodeSelector: {role: client}
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["https", "client"]
+# One consumer group that reads 30 topics with long names: its Fetch requests are large.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: producer-many, namespace: shop}
+spec:
+  selector: {matchLabels: {app: producer-many}}
+  template:
+    metadata: {labels: {app: producer-many}}
+    spec:
+      nodeSelector: {role: client}
+      containers:
+        - name: main
+          image: edenhill/kcat:1.7.1
+          command: ["sh", "-c", "while true; do for t in orders.multi-shipment-status-updates-partitioned-00 orders.multi-shipment-status-updates-partitioned-01 orders.multi-shipment-status-updates-partitioned-02 orders.multi-shipment-status-updates-partitioned-03 orders.multi-shipment-status-updates-partitioned-04 orders.multi-shipment-status-updates-partitioned-05 orders.multi-shipment-status-updates-partitioned-06 orders.multi-shipment-status-updates-partitioned-07 orders.multi-shipment-status-updates-partitioned-08 orders.multi-shipment-status-updates-partitioned-09 orders.multi-shipment-status-updates-partitioned-10 orders.multi-shipment-status-updates-partitioned-11 orders.multi-shipment-status-updates-partitioned-12 orders.multi-shipment-status-updates-partitioned-13 orders.multi-shipment-status-updates-partitioned-14 orders.multi-shipment-status-updates-partitioned-15 orders.multi-shipment-status-updates-partitioned-16 orders.multi-shipment-status-updates-partitioned-17 orders.multi-shipment-status-updates-partitioned-18 orders.multi-shipment-status-updates-partitioned-19 orders.multi-shipment-status-updates-partitioned-20 orders.multi-shipment-status-updates-partitioned-21 orders.multi-shipment-status-updates-partitioned-22 orders.multi-shipment-status-updates-partitioned-23 orders.multi-shipment-status-updates-partitioned-24 orders.multi-shipment-status-updates-partitioned-25 orders.multi-shipment-status-updates-partitioned-26 orders.multi-shipment-status-updates-partitioned-27 orders.multi-shipment-status-updates-partitioned-28 orders.multi-shipment-status-updates-partitioned-29; do echo x | kcat -P -b kafka-0.kafka.kafka.svc.cluster.local:9092 -t $t; done; sleep 2; done"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: consumer-many, namespace: billing}
+spec:
+  selector: {matchLabels: {app: consumer-many}}
+  template:
+    metadata: {labels: {app: consumer-many}}
+    spec:
+      nodeSelector: {role: client}
+      containers:
+        - name: main
+          image: edenhill/kcat:1.7.1
+          command: ["sh", "-c", "exec kcat -q -b kafka-0.kafka.kafka.svc.cluster.local:9092 -X topic.metadata.refresh.interval.ms=5000 -G billing.many orders.multi-shipment-status-updates-partitioned-00 orders.multi-shipment-status-updates-partitioned-01 orders.multi-shipment-status-updates-partitioned-02 orders.multi-shipment-status-updates-partitioned-03 orders.multi-shipment-status-updates-partitioned-04 orders.multi-shipment-status-updates-partitioned-05 orders.multi-shipment-status-updates-partitioned-06 orders.multi-shipment-status-updates-partitioned-07 orders.multi-shipment-status-updates-partitioned-08 orders.multi-shipment-status-updates-partitioned-09 orders.multi-shipment-status-updates-partitioned-10 orders.multi-shipment-status-updates-partitioned-11 orders.multi-shipment-status-updates-partitioned-12 orders.multi-shipment-status-updates-partitioned-13 orders.multi-shipment-status-updates-partitioned-14 orders.multi-shipment-status-updates-partitioned-15 orders.multi-shipment-status-updates-partitioned-16 orders.multi-shipment-status-updates-partitioned-17 orders.multi-shipment-status-updates-partitioned-18 orders.multi-shipment-status-updates-partitioned-19 orders.multi-shipment-status-updates-partitioned-20 orders.multi-shipment-status-updates-partitioned-21 orders.multi-shipment-status-updates-partitioned-22 orders.multi-shipment-status-updates-partitioned-23 orders.multi-shipment-status-updates-partitioned-24 orders.multi-shipment-status-updates-partitioned-25 orders.multi-shipment-status-updates-partitioned-26 orders.multi-shipment-status-updates-partitioned-27 orders.multi-shipment-status-updates-partitioned-28 orders.multi-shipment-status-updates-partitioned-29 > /dev/null"]

@@ -4,7 +4,15 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
 	"log"
+	"math/big"
+	"net/http"
 	"os"
 	"time"
 
@@ -29,7 +37,46 @@ func (handler) ConsumeClaim(s sarama.ConsumerGroupSession, c sarama.ConsumerGrou
 	return nil
 }
 
+// httpsServer and httpsClient make traffic inside Go TLS.
+func httpsServer() {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(24 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &http.Server{
+		Addr:      ":8443",
+		Handler:   http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
+	}
+	log.Fatal(srv.ListenAndServeTLS("", ""))
+}
+
+func httpsClient() {
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	for range time.Tick(50 * time.Millisecond) {
+		resp, err := client.Get("https://https-server.web:8443/secure")
+		if err != nil {
+			log.Print(err)
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
 func main() {
+	if os.Args[1] == "https" {
+		if os.Args[2] == "server" {
+			httpsServer()
+		}
+		httpsClient()
+		return
+	}
 	lib, role, topic, group := os.Args[1], os.Args[2], os.Args[3], os.Args[4]
 	ctx := context.Background()
 	value := make([]byte, 512)
