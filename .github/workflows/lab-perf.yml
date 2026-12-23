@@ -17,8 +17,7 @@ jobs:
       matrix:
         include:
           - {name: lean, variants: "none,base,lean,lean-go,lean-spans", rounds: "4", rates: "500,2000,5000,20000", duration: "30", profile: "lean,lean-go"}
-          - {name: combos, variants: "base,conninfo,http0,buf0,lean-maxprocs1", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: knobs, variants: "base,skip-go,skip-go-scale-3,maxprocs1,ratio1-nolimit", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
+          - {name: combos, variants: "base,span-sizes,http0,buf0,lean-maxprocs1", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4

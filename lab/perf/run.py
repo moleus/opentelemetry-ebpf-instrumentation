@@ -94,7 +94,8 @@ def ratio(r, limit=200):
 
 
 RED, GRAPH, SPAN, NET = "application_red", "application_service_graph", "application_span_otel", "network"
-CONN = "application_service_graph_connection_info"
+# This build writes the service graph only together with a span metrics feature; the sizes are the cheapest one.
+SIZES = "application_span_sizes"
 VARIANTS = {
     "none": [],
     "base": [],
@@ -131,11 +132,11 @@ VARIANTS = {
     "ratio01": [ratio(0.1)],
     "ratio1": [ratio(1)],
     "ratio1-nolimit": [ratio(1, 1000000)],
-    "conninfo": [features(RED, GRAPH, CONN, NET)],
+    "span-sizes": [features(RED, GRAPH, SIZES, NET)],
     "http0": [cfg("ebpf.buffer_sizes", {"kafka": 8192})],
 }
 # The settings that saved CPU or memory one by one, together.
-LEAN = [features(RED, GRAPH, CONN, NET), cfg("ebpf.buffer_sizes", {"kafka": 8192}), cfg("ebpf.payload_extraction", DELETE),
+LEAN = [features(RED, GRAPH, SIZES, NET), cfg("ebpf.buffer_sizes", {"kafka": 8192}), cfg("ebpf.payload_extraction", DELETE),
         cfg("ebpf.maps_config.global_scale_factor", -3), cfg("ebpf.batch_length", 1000), cfg("ebpf.wakeup_len", 4000),
         env("GOGC", "100"), env("GOMAXPROCS", "2")]
 NO_EXPORT = cfg("otel_traces_export", DELETE)
