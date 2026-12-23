@@ -29,6 +29,9 @@ echo "## OBI starts: $(date -u +%T)"
 "$here/obi.sh" 8192 "$1" > /tmp/obi.log 2>&1 || cat /tmp/obi.log
 sleep 90
 state
+echo "## OBI log of the first start: java"
+kubectl -n obi get pods -o wide --no-headers | awk '{print $1, $7}'
+kubectl -n obi logs ds/obi --all-pods=true --prefix | grep -E 'javaagent|java agent|java attach|instrumenting process.*java' | cut -c1-330
 latency after
 echo "## restart OBI, a second attempt on a running broker: $(date -u +%T)"
 kubectl -n obi rollout restart ds/obi
