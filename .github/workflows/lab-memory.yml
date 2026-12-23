@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, memlimit200, memlimit150, gogc25, pclntab24, exclude]
+        variant: [base, nolimit, nolimit-memlimit200, nolimit-gogc25, pclntab20, exclude]
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
     steps:

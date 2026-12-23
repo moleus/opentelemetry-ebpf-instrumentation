@@ -19,13 +19,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = "/tmp/lab"
 
 BASE = {"GOGC": "50", "GOMEMLIMIT": "358MiB", "PCLNTAB": "35MiB", "EXCLUDE": ""}
+NOLIMIT = {"PCLNTAB": "1000MiB"}
 VARIANTS = {
     "base": {},
-    "memlimit200": {"GOMEMLIMIT": "200MiB"},
-    "memlimit150": {"GOMEMLIMIT": "150MiB"},
-    "gogc25": {"GOGC": "25"},
-    "pclntab24": {"PCLNTAB": "24MiB"},
-    "exclude": {"EXCLUDE": "        - exe_path: '*argocd*'"},
+    "nolimit": NOLIMIT,
+    "nolimit-memlimit200": dict(NOLIMIT, GOMEMLIMIT="200MiB"),
+    "nolimit-gogc25": dict(NOLIMIT, GOGC="25"),
+    "pclntab20": {"PCLNTAB": "20MiB"},
+    "exclude": {"EXCLUDE": "        - exe_path: '*temporal-server*'"},
 }
 
 # name: (namespace, deployment, executable basename)
@@ -40,6 +41,8 @@ APPS = {
     "kyverno": ("kyverno", "kyverno-admission-controller", "kyverno"),
     "temporal": ("apps", "temporal", "temporal-server"),
     "alloy": ("apps", "alloy", "alloy"),
+    "thanos": ("apps", "thanos", "thanos"),
+    "prometheus": ("apps", "prometheus", "prometheus"),
 }
 
 
@@ -248,6 +251,8 @@ def peaks(samples):
     last = samples[-1] if samples else {}
     return {"anon_peak": mx("anon"), "file_peak": mx("file"), "kernel_peak": mx("kernel"), "percpu_peak": mx("percpu"),
             "current_peak": mx("current"), "working_set_peak": round(ws / MB, 1),
+            "slab_peak": mx("slab"), "vmalloc_peak": mx("vmalloc"), "kernel_end": round(last.get("kernel", 0) / MB, 1),
+            "vmalloc_end": round(last.get("vmalloc", 0) / MB, 1),
             "anon_end": round(last.get("anon", 0) / MB, 1), "current_end": round(last.get("current", 0) / MB, 1),
             "samples": len(samples)}
 
@@ -265,7 +270,7 @@ def fresh(variant, apps, tag, ip, base_profile=None, show=False):
     t0 = time.time()
     sh(f"kubectl apply -f {manifest}")
     wait_for("agent", lambda: sampler.samples, timeout=200, every=0.5)
-    expected = [a for a in apps if not (variant == "exclude" and APPS[a][2] == "argocd")]
+    expected = [a for a in apps if not (variant == "exclude" and APPS[a][2] == "temporal-server")]
     wait_for(f"apps handled {expected}",
              lambda: (lambda logs: all(seen(APPS[a][2], logs) for a in expected))(agent_logs()), timeout=90, every=2)
     wait_for("stable memory", lambda: time.time() - t0 > 30 and sampler.stable(), timeout=90)
@@ -355,12 +360,14 @@ def main():
     print("cgroup peak of the node is readable:", node("cat /sys/fs/cgroup/memory.peak").strip())
     if variant == "base":
         binaries()
-        incremental(variant, ip)
     empty = fresh(variant, [], f"empty-{variant}", ip)
+    small = {"echo", "caddy-stripped"}
     for app in APPS:
+        if variant != "base" and app in small:
+            continue
         scale(app, 1)
         for i in range(2):
-            fresh(variant, [app], f"{app}-{variant}-{i}", ip, empty, show=variant == "base" and i == 0)
+            fresh(variant, [app], f"{app}-{variant}-{i}", ip, empty, show=variant in ("base", "nolimit") and i == 0)
         scale(app, 0)
     for app in APPS:
         scale(app, 1)

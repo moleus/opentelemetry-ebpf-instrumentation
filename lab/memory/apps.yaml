@@ -122,3 +122,30 @@ spec:
             - {name: POSTGRES_SEEDS, value: postgres.lab-db}
             - {name: SKIP_DEFAULT_NAMESPACE_CREATION, value: "true"}
             - {name: SKIP_ADD_CUSTOM_SEARCH_ATTRIBUTES, value: "true"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: thanos, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: thanos}}
+  template:
+    metadata: {labels: {app: thanos}}
+    spec:
+      containers:
+        - name: thanos
+          image: quay.io/thanos/thanos:v0.42.5
+          args: ["query", "--http-address=0.0.0.0:10902", "--grpc-address=0.0.0.0:10901"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus}}
+    spec:
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.17.0
