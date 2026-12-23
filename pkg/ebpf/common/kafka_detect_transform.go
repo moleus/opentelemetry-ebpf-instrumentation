@@ -204,10 +204,6 @@ func processProduceRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToN
 }
 
 func processFetchRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToName *simplelru.LRU[kafkaparser.UUID, string], groups *KafkaConsumerGroups, proc KafkaProcess) ([]*KafkaInfo, bool, error) {
-	if kafkaparser.IsReplicaFetch(hdr) {
-		return nil, true, nil
-	}
-
 	r, err := hdr.NewBodyReader()
 	if err != nil {
 		return nil, true, err
@@ -216,6 +212,10 @@ func processFetchRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToNam
 	fetchReq, err := kafkaparser.ParseFetchRequest(&r, hdr)
 	if err != nil {
 		return nil, true, err
+	}
+	// Only after the body parsed: a foreign packet that looks like a Fetch header must stay an error.
+	if kafkaparser.IsReplicaFetch(hdr) {
+		return nil, true, nil
 	}
 	clientID := hdr.ClientID()
 	infos := make([]*KafkaInfo, 0, len(fetchReq.Topics))
