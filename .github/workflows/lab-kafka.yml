@@ -10,9 +10,18 @@ permissions:
 
 jobs:
   unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@13f0783949e2ccca66443653d271385347dab686
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@155b31d29492879aebd176ff29ac7021535c6ed2
     with:
-      ref: 13f0783949e2ccca66443653d271385347dab686
+      ref: 155b31d29492879aebd176ff29ac7021535c6ed2
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+
+  unit-baseline:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@3304c99d45381f18db7606abd30be6dea3f45549
+    with:
+      ref: 3304c99d45381f18db7606abd30be6dea3f45549
     permissions:
       contents: read
       checks: write
@@ -29,6 +38,8 @@ jobs:
           - {name: after, image: "13f078394", capture: "8192", ttl: "2m"}
           - {name: after-no-large-buffers, image: "13f078394", capture: "0", ttl: "2m"}
           - {name: after-ttl-30s, image: "13f078394", capture: "8192", ttl: "30s"}
+          - {name: before-no-legacy, image: "3304c99d4", capture: "8192", ttl: "2m", legacy: "no"}
+          - {name: after-no-legacy, image: "13f078394", capture: "8192", ttl: "2m", legacy: "no"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +49,7 @@ jobs:
       - name: Applications
         run: |
           kubectl apply -f lab/kafka/apps.yaml
+          if [ "${{ matrix.legacy }}" = no ]; then kubectl -n legacy delete deploy/monolith deploy/monolith-java; fi
           kubectl -n kafka rollout status statefulset/kafka --timeout=420s
           kubectl -n shop rollout status deploy/producer --timeout=180s
           kubectl -n billing rollout status deploy/consumer --timeout=180s
@@ -56,6 +68,7 @@ jobs:
           kubectl apply -f /tmp/obi.yaml
           kubectl -n obi rollout status ds/obi --timeout=300s
       - name: Reconnect the readers that OBI does not instrument
+        if: matrix.legacy != 'no'
         run: |
           kubectl -n legacy rollout restart deploy/monolith deploy/monolith-java
           kubectl -n legacy rollout status deploy/monolith --timeout=180s
