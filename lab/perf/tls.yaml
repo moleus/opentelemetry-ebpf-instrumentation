@@ -1,0 +1,187 @@
+apiVersion: v1
+kind: Service
+metadata: {name: kafka-tls, namespace: kafka}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: kafka-tls}
+  ports: [{port: 9093}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kafka-tls, namespace: kafka}
+data:
+  server.properties: |
+    node.id=1
+    process.roles=broker,controller
+    listeners=SSL://:9093,CONTROLLER://:9094
+    advertised.listeners=SSL://kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093
+    listener.security.protocol.map=SSL:SSL,CONTROLLER:PLAINTEXT
+    inter.broker.listener.name=SSL
+    controller.listener.names=CONTROLLER
+    controller.quorum.voters=1@localhost:9094
+    offsets.topic.replication.factor=1
+    group.initial.rebalance.delay.ms=0
+    log.dirs=/tmp/kraft-logs
+    ssl.keystore.type=PEM
+    ssl.keystore.location=/certs/keystore.pem
+    ssl.truststore.type=PEM
+    ssl.truststore.location=/certs/ca.pem
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: kafka-tls, namespace: kafka}
+spec:
+  serviceName: kafka-tls
+  replicas: 1
+  selector: {matchLabels: {app: kafka-tls}}
+  template:
+    metadata: {labels: {app: kafka-tls}}
+    spec:
+      nodeSelector: {role: server}
+      containers:
+        - name: kafka
+          image: apache/kafka:3.9.1
+          command: ["sh", "-c", "/opt/kafka/bin/kafka-storage.sh format -t MkU3OEVBNTcwNTJENDM2Qk -c /conf/server.properties && exec /opt/kafka/bin/kafka-server-start.sh /conf/server.properties"]
+          env: [{name: KAFKA_HEAP_OPTS, value: "-Xms256m -Xmx384m"}]
+          readinessProbe: {tcpSocket: {port: 9093}, periodSeconds: 3}
+          volumeMounts: [{name: conf, mountPath: /conf}, {name: certs, mountPath: /certs}]
+      volumes: [{name: conf, configMap: {name: kafka-tls}}, {name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-kcat-producer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-kcat-producer}}
+  template:
+    metadata: {labels: {app: tls-kcat-producer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: edenhill/kcat:1.7.1
+          command: ["sh", "-c", "while true; do echo x; sleep 0.1; done | kcat -P -u -b kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093 -X security.protocol=ssl -X enable.ssl.certificate.verification=false -t orders.tls-kcat"]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-kcat-consumer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-kcat-consumer}}
+  template:
+    metadata: {labels: {app: tls-kcat-consumer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: edenhill/kcat:1.7.1
+          command: ["sh", "-c", "exec kcat -q -b kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093 -X security.protocol=ssl -X enable.ssl.certificate.verification=false -G billing.tls-kcat orders.tls-kcat > /dev/null"]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-sarama-producer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-sarama-producer}}
+  template:
+    metadata: {labels: {app: tls-sarama-producer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["sarama", "producer", "orders.tls-sarama", "billing.tls-sarama"]
+          env: [{name: BROKER, value: "kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093"}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-sarama-consumer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-sarama-consumer}}
+  template:
+    metadata: {labels: {app: tls-sarama-consumer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["sarama", "consumer", "orders.tls-sarama", "billing.tls-sarama"]
+          env: [{name: BROKER, value: "kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093"}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-kafkago-producer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-kafkago-producer}}
+  template:
+    metadata: {labels: {app: tls-kafkago-producer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["kafkago", "producer", "orders.tls-kafkago", "billing.tls-kafkago"]
+          env: [{name: BROKER, value: "kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093"}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-kafkago-consumer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-kafkago-consumer}}
+  template:
+    metadata: {labels: {app: tls-kafkago-consumer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: lab.local/kload:1
+          imagePullPolicy: Never
+          args: ["kafkago", "consumer", "orders.tls-kafkago", "billing.tls-kafkago"]
+          env: [{name: BROKER, value: "kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093"}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-java-producer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-java-producer}}
+  template:
+    metadata: {labels: {app: tls-java-producer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: apache/kafka:3.9.1
+          command: ["sh", "-c", "printf 'security.protocol=SSL\\nssl.truststore.type=PEM\\nssl.truststore.location=/certs/ca.pem\\n' > /tmp/c.properties; exec /opt/kafka/bin/kafka-producer-perf-test.sh --topic orders.tls-java --num-records 100000000 --record-size 512 --throughput 20 --producer.config /tmp/c.properties --producer-props bootstrap.servers=kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093 > /dev/null"]
+          volumeMounts: [{name: certs, mountPath: /certs}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-java-consumer, namespace: billing}
+spec:
+  selector: {matchLabels: {app: tls-java-consumer}}
+  template:
+    metadata: {labels: {app: tls-java-consumer}}
+    spec:
+      nodeSelector: {role: client}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: main
+          image: apache/kafka:3.9.1
+          command: ["sh", "-c", "printf 'security.protocol=SSL\\nssl.truststore.type=PEM\\nssl.truststore.location=/certs/ca.pem\\n' > /tmp/c.properties; exec /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-tls-0.kafka-tls.kafka.svc.cluster.local:9093 --consumer.config /tmp/c.properties --topic orders.tls-java --group billing.tls-java > /dev/null"]
+          volumeMounts: [{name: certs, mountPath: /certs}]
+      volumes: [{name: certs, secret: {secretName: kafka-tls}}]

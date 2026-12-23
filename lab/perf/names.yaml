@@ -1,0 +1,65 @@
+# Clients that reach a server by a name, by an address or through a reverse proxy.
+apiVersion: v1
+kind: Namespace
+metadata: {name: names}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: legacy}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: gateway, namespace: web}
+data:
+  default.conf: |
+    server {
+      listen 8080;
+      access_log off;
+      large_client_header_buffers 4 16k;
+      server_name shop-api.example.test;
+      resolver kube-dns.kube-system valid=30s;
+      location / { proxy_pass http://api-nginx.web.svc.cluster.local:8080; proxy_http_version 1.1; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gateway, namespace: web}
+spec:
+  selector: {matchLabels: {app: gateway}}
+  template:
+    metadata: {labels: {app: gateway}}
+    spec:
+      nodeSelector: {role: server}
+      containers:
+        - name: nginx
+          image: nginx:1.29-alpine
+          volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
+      volumes: [{name: conf, configMap: {name: gateway}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gateway, namespace: web}
+spec:
+  selector: {app: gateway}
+  ports: [{port: 8080}]
+---
+# In the cluster, not instrumented.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oldapi, namespace: legacy}
+spec:
+  selector: {matchLabels: {app: oldapi}}
+  template:
+    metadata: {labels: {app: oldapi}}
+    spec:
+      nodeSelector: {role: server}
+      containers:
+        - name: nginx
+          image: nginx:1.29-alpine
+---
+apiVersion: v1
+kind: Service
+metadata: {name: oldapi, namespace: legacy}
+spec:
+  selector: {app: oldapi}
+  ports: [{port: 80}]

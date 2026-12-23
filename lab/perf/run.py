@@ -18,11 +18,12 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMAGE = os.environ["IMAGE"]
-NAMES = os.environ["VARIANTS"].split(",")
+NAMES = os.environ.get("VARIANTS", "base").split(",")
 ROUNDS = int(os.environ.get("ROUNDS", "3"))
 RATES = [int(x) for x in os.environ.get("RATES", "500,2000,5000").split(",")]
 DURATION = int(os.environ.get("DURATION", "40"))
 PROFILE = os.environ.get("PROFILE", "").split(",")
+SCRAPE = os.environ.get("SCRAPE", "1") == "1"
 MB = 1024 * 1024
 NODES = ["lab-control-plane", "lab-worker", "lab-worker2"]
 
@@ -150,6 +151,29 @@ VARIANTS.update({
 })
 
 
+def image(tag):
+    return lambda v: v.__setitem__("image", "ghcr.io/moleus/obi-agent:" + tag)
+
+
+def limit(value):
+    return lambda v: v.__setitem__("memory", value)
+
+
+REBASE, CACHED = image("44718de21"), image("7fa2dbbd7")
+VARIANTS.update({
+    "lean-spanotel": LEAN + [NO_EXPORT, features(RED, GRAPH, SPAN, NET)],
+    "blackbox-off": [cfg("ebpf.disable_black_box_cp", True)],
+    "buckets-few": [cfg("prometheus_export.buckets", {"duration_histogram": [0.01, 0.1, 1, 10]})],
+    "excl-broker": [cfg("discovery.exclude_instrument", [{"k8s_namespace": "{kube-system,obi,local-path-storage,kafka}"}])],
+    "gogc200": [env("GOGC", "200")],
+    "flows1000": [cfg("network.cache_max_flows", 1000)],
+    "img": [REBASE],
+    "img-cache": [CACHED],
+    "lean-img": LEAN + [NO_EXPORT, REBASE],
+    "lean-img-cache": LEAN + [NO_EXPORT, CACHED],
+})
+
+
 def sh(cmd, check=True, timeout=900):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
@@ -177,7 +201,8 @@ def manifest(name):
     envs = [{"name": k, "value": val} for k, val in v["env"].items()]
     y = open(f"{HERE}/obi.yaml").read()
     y = y.replace("__RULES__", rules).replace("__CONFIG__", json.dumps(v["config"]))
-    y = y.replace("__ENV__", json.dumps(envs)).replace("__IMAGE__", IMAGE)
+    y = y.replace("__ENV__", json.dumps(envs)).replace("__IMAGE__", v.get("image", IMAGE))
+    y = y.replace("memory: 768Mi", "memory: " + v.get("memory", "768Mi"))
     path = "/tmp/obi.yaml"
     open(path, "w").write(y)
     return path
@@ -307,6 +332,13 @@ def measure(name, rate, rnd, ips, ip):
     threads, lat = [], {}
     if rate:
         threads, lat = load(ip, rate, DURATION + 10)
+    stop = threading.Event()
+
+    def scraper():
+        while not stop.wait(15):
+            scrape(ips)
+    if agent and SCRAPE:
+        threading.Thread(target=scraper, daemon=True).start()
     time.sleep(6)
     c0 = {n: cgroup(n) for n in NODES} if agent else {}
     h0 = host()
@@ -316,6 +348,7 @@ def measure(name, rate, rnd, ips, ip):
     for t in threads:
         t.join()
     seconds = h1["t"] - h0["t"]
+    stop.set()
     res["node_cores"] = round((h1["busy"] - h0["busy"]) / seconds, 3)
     res["bpf_mcores"] = round(sum(v - h0["bpf"].get(i, 0) for i, v in h1["bpf"].items()) / seconds / 1e6, 1)
     res["latency"] = lat
@@ -340,12 +373,13 @@ def measure(name, rate, rnd, ips, ip):
 
 
 def profile(name, ips, ip):
+    os.makedirs("/tmp/prof", exist_ok=True)
     threads, _ = load(ip, max(RATES), 40)
     time.sleep(5)
     files = {}
 
     def get(node):
-        path = f"/tmp/{name}-{node}.pprof"
+        path = f"/tmp/prof/{name}-{node}.pprof"
         urllib.request.urlretrieve(f"http://{ips[node]}:9466/debug/pprof/profile?seconds=30", path)
         files[node] = path
     ps = [threading.Thread(target=get, args=(n,)) for n in ("lab-worker", "lab-worker2")]
@@ -358,6 +392,36 @@ def profile(name, ips, ip):
         print(sh(f"go tool pprof -top -nodecount=35 {path} 2>/dev/null", check=False))
         print(f"### CPU profile {name} {node}: cumulative")
         print(sh(f"go tool pprof -top -cum -nodecount=60 {path} 2>/dev/null", check=False), flush=True)
+
+
+def kernel_report(name):
+    """BPF programs by run time (with their run count) and BPF maps by locked memory, on the whole machine."""
+    threads, _ = load(frontend_ip(), 5000, 20)
+    time.sleep(3)
+    a = json.loads(sh("sudo bpftool -j prog show"))
+    time.sleep(10)
+    b = json.loads(sh("sudo bpftool -j prog show"))
+    for t in threads:
+        t.join()
+    before = {p["id"]: p for p in a}
+    by = {}
+    for p in b:
+        o = before.get(p["id"], {})
+        k = p.get("type", "") + ":" + p.get("name", "")
+        t, n = by.get(k, (0, 0))
+        by[k] = (t + p.get("run_time_ns", 0) - o.get("run_time_ns", 0), n + p.get("run_cnt", 0) - o.get("run_cnt", 0))
+    print(f"### BPF programs at 5000 rps, {name}: mcores, runs/s, ns/run")
+    for k, (t, n) in sorted(by.items(), key=lambda x: -x[1][0])[:18]:
+        print(f"prog {name} {k} {t / 10e6:.1f} {n / 10:.0f} {t / n if n else 0:.0f}")
+    maps = {}
+    for m in json.loads(sh("sudo bpftool -j map show")):
+        k = m.get("name", "")
+        size, count, entries = maps.get(k, (0, 0, 0))
+        maps[k] = (size + int(m.get("bytes_memlock", 0)), count + 1, max(entries, m.get("max_entries", 0)))
+    print(f"### BPF maps {name}: MiB locked (all agents), copies, max entries; total "
+          f"{sum(v[0] for v in maps.values()) / MB:.0f}")
+    for k, (size, count, entries) in sorted(maps.items(), key=lambda x: -x[1][0])[:25]:
+        print(f"map {name} {k} {size / MB:.1f} {count} {entries}", flush=True)
 
 
 def med(values, digits=1):
@@ -436,6 +500,8 @@ def main():
                 t.join()
             for rate in [0] + RATES:
                 results.append(measure(name, rate, rnd, ips, ip))
+            if rnd == 0 and name != "none":
+                kernel_report(name)
             if rnd == 0 and name in PROFILE:
                 profile(name, ips, ip)
             if name != "none":
@@ -446,4 +512,5 @@ def main():
         summary(results)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -20,8 +20,10 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
+// broker is the plain broker, or the TLS one named by BROKER.
+var broker = "kafka-0.kafka.kafka.svc.cluster.local:9092"
+
 const (
-	broker = "kafka-0.kafka.kafka.svc.cluster.local:9092"
 	period = 10 * time.Millisecond // 100 messages per second
 )
 
@@ -85,6 +87,12 @@ func main() {
 	cfg.Version = sarama.V3_6_0_0
 	cfg.ClientID = lib + "-" + role
 	cfg.Producer.Return.Successes = true
+	var tlsConfig *tls.Config
+	if b := os.Getenv("BROKER"); b != "" {
+		broker = b
+		tlsConfig = &tls.Config{InsecureSkipVerify: true}
+		cfg.Net.TLS.Enable, cfg.Net.TLS.Config = true, tlsConfig
+	}
 
 	switch lib + " " + role {
 	case "sarama producer":
@@ -109,13 +117,20 @@ func main() {
 		}
 	case "kafkago producer":
 		w := &kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, BatchTimeout: time.Millisecond, AllowAutoTopicCreation: true}
+		if tlsConfig != nil {
+			w.Transport = &kafka.Transport{TLS: tlsConfig}
+		}
 		for range time.Tick(period) {
 			if err := w.WriteMessages(ctx, kafka.Message{Value: value}); err != nil {
 				log.Print(err)
 			}
 		}
 	case "kafkago consumer":
-		r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic, MaxWait: 500 * time.Millisecond})
+		rc := kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic, MaxWait: 500 * time.Millisecond}
+		if tlsConfig != nil {
+			rc.Dialer = &kafka.Dialer{Timeout: 10 * time.Second, TLS: tlsConfig}
+		}
+		r := kafka.NewReader(rc)
 		for {
 			if _, err := r.ReadMessage(ctx); err != nil {
 				log.Fatal(err)

@@ -16,8 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: lean, variants: "none,base,lean,lean-go,lean-spans", rounds: "4", rates: "500,2000,5000,20000", duration: "30", profile: "lean,lean-go"}
-          - {name: combos, variants: "base,span-sizes,http0,buf0,lean-maxprocs1", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
+          - {name: knobs2, script: run.py, variants: "base,blackbox-off,buckets-few,excl-broker,gogc200,flows1000,lean,lean-spanotel", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
+          - {name: code, script: run.py, variants: "img,img-cache,lean-img,lean-img-cache", rounds: "4", rates: "500,2000,5000", duration: "30", profile: "img-cache,lean-img-cache"}
+          - {name: conns, script: conns.py, variants: "base,scale-3,scale0,lean", rounds: "1", rates: "500", duration: "30", profile: ""}
+          - {name: names, script: names.py, variants: "base,no-enrich,http0,lean,inst-all", rounds: "2", rates: "500", duration: "30", profile: ""}
+          - {name: startup, script: startup.py, variants: "base,gogc100,lean", rounds: "5", rates: "500", duration: "30", profile: ""}
+          - {name: meta, script: meta.py, variants: "base", rounds: "2", rates: "500", duration: "30", profile: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
@@ -26,6 +30,7 @@ jobs:
       RATES: ${{ matrix.rates }}
       DURATION: ${{ matrix.duration }}
       PROFILE: ${{ matrix.profile }}
+      SCRIPT: ${{ matrix.script }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,9 +57,24 @@ jobs:
           for ns in web shop billing; do kubectl -n $ns rollout status deploy --timeout=300s; done
           kubectl get pods -A -o wide | grep -v kube-system
       - name: Measure
-        run: python3 -u lab/perf/run.py
+        run: |
+          if [ "$SCRIPT" = names.py ]; then lab/perf/tls.sh; fi
+          python3 -u "lab/perf/$SCRIPT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.profile != ''
+        with:
+          name: prof-${{ matrix.name }}
+          path: /tmp/prof
       - name: Pods and agent log
         if: always()
         run: |
           kubectl get pods -A -o wide | grep -v kube-system
           kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
+  unit:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@7fa2dbbd7640c3a232e30fcc60ce3c8fbeedb646
+    with:
+      ref: 7fa2dbbd7640c3a232e30fcc60ce3c8fbeedb646
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
