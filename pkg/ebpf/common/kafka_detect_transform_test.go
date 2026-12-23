@@ -1477,3 +1477,21 @@ func TestKafkaSpanUnresolvedEndpointOmitsPhantomPorts(t *testing.T) {
 		assert.Zero(t, span.PeerPort)
 	}
 }
+
+// A follower broker replicates with Fetch: it is no reader of the topic.
+func TestProcessKafkaEventReplicaFetch(t *testing.T) {
+	follower := slices.Clone(fetchOrders)
+	copy(follower[26:30], []byte{0, 0, 0, 2}) // replica_id
+
+	for _, direction := range []uint8{directionSend, directionRecv} {
+		event := kafkaEventFromPid(7, 42)
+		event.Direction = direction
+		infos, ignore := processKafka(t, newTestConsumerGroups(), event, follower)
+		assert.True(t, ignore)
+		assert.Empty(t, infos)
+
+		infos, ignore = processKafka(t, newTestConsumerGroups(), event, fetchOrders)
+		assert.False(t, ignore)
+		assert.Len(t, infos, 1)
+	}
+}

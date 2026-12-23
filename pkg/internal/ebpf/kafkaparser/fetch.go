@@ -5,6 +5,7 @@ package kafkaparser // import "go.opentelemetry.io/obi/pkg/internal/ebpf/kafkapa
 
 import (
 	"errors"
+	"regexp"
 
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 )
@@ -27,6 +28,23 @@ var (
 	errOffsetExceedsPacketSize = errors.New("offset exceeds packet size")
 	errNoTopics                = errors.New("no Topics found in fetch request")
 )
+
+// Client ids that Kafka sets for its own follower and KRaft metadata fetchers.
+var replicaClientID = regexp.MustCompile(`^(broker-\d+-fetcher-\d+|raft-client-\d+)$`)
+
+// IsReplicaFetch reports whether a Fetch request replicates a log rather than consumes it.
+func IsReplicaFetch(header KafkaRequestHeader) bool {
+	// Since v15 (KIP-903) replica_id is a tagged field at the end of the request, usually past the captured bytes.
+	if header.APIVersion() >= 15 {
+		return replicaClientID.MatchString(header.ClientID())
+	}
+	r, err := header.NewBodyReader()
+	if err != nil {
+		return false
+	}
+	replicaID, err := readInt32(&r)
+	return err == nil && replicaID >= 0
+}
 
 func ParseFetchRequest(r *largebuf.LargeBufferReader, header KafkaRequestHeader) (*FetchRequest, error) {
 	if err := fetchRequestSkipUntilTopics(r, header); err != nil {

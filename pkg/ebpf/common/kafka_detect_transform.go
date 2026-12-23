@@ -204,6 +204,10 @@ func processProduceRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToN
 }
 
 func processFetchRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToName *simplelru.LRU[kafkaparser.UUID, string], groups *KafkaConsumerGroups, proc KafkaProcess) ([]*KafkaInfo, bool, error) {
+	if kafkaparser.IsReplicaFetch(hdr) {
+		return nil, true, nil
+	}
+
 	r, err := hdr.NewBodyReader()
 	if err != nil {
 		return nil, true, err
