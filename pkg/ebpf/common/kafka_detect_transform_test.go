@@ -5,6 +5,7 @@ package ebpfcommon
 
 import (
 	"encoding/binary"
+	"math"
 	"fmt"
 	"slices"
 	"testing"
@@ -316,7 +317,7 @@ func fetchV13TwoTopics(uuid1, uuid2 kafkaparser.UUID) []byte {
 	offset++
 
 	// Fetch v13 body: replica_id, max_wait_ms, min_bytes, max_bytes, isolation_level, session_id, session_epoch.
-	binary.BigEndian.PutUint32(pkt[offset:], 1)
+	binary.BigEndian.PutUint32(pkt[offset:], math.MaxUint32) // replica_id -1: a consumer
 	offset += 4
 	binary.BigEndian.PutUint32(pkt[offset:], 1000)
 	offset += 4
