@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: obi}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: obi, namespace: obi}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: obi}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "services", "nodes"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: obi}
+subjects: [{kind: ServiceAccount, name: obi, namespace: obi}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: obi}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: obi-config, namespace: obi}
+data:
+  obi-config.yml: |
+    log_level: info
+    attributes:
+      kubernetes:
+        enable: true
+        cluster_name: lab
+      select:
+        obi_network_flow_bytes:
+          include: [src.address, dst.address, src.port, dst.port, k8s.src.owner.name, k8s.src.owner.type, k8s.dst.owner.name, k8s.dst.owner.type, k8s.src.node.ip, k8s.dst.node.ip, obi.ip]
+    metrics:
+      features: [network]
+    prometheus_export:
+      port: 9465
+      path: /metrics
+    network:
+      cidrs:
+        - {cidr: 10.244.0.0/16, name: lab-pods}
+__NETWORK__
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: obi, namespace: obi}
+spec:
+  selector: {matchLabels: {app: obi}}
+  template:
+    metadata: {labels: {app: obi}}
+    spec:
+      serviceAccountName: obi
+      hostPID: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      tolerations: [{operator: Exists}]
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: obi
+          image: __IMAGE__
+          args: ["--config=/config/obi-config.yml"]
+          securityContext: {privileged: true, runAsUser: 0}
+          env:
+            - {name: OTEL_EBPF_KUBE_METADATA_ENABLE, value: "true"}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tracefs, mountPath: /sys/kernel/tracing, readOnly: true}
+      volumes:
+        - {name: config, configMap: {name: obi-config}}
+        - {name: tracefs, hostPath: {path: /sys/kernel/tracing}}

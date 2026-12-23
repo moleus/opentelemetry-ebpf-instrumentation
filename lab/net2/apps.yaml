@@ -1,0 +1,126 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: lab}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: poller, namespace: lab}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: poller}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/metrics", "nodes/stats", "nodes/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: poller}
+subjects: [{kind: ServiceAccount, name: poller, namespace: lab}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: poller}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cli, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: cli}}
+  template:
+    metadata: {labels: {app: cli}}
+    spec:
+      serviceAccountName: poller
+      nodeSelector: {role: a}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          command: ["python3", "-c", "import time; time.sleep(10**9)"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: srv, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: srv}}
+  template:
+    metadata: {labels: {app: srv}}
+    spec:
+      nodeSelector: {role: b}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          command: ["python3", "-u", "/lab/server.py", "9000"]
+          ports: [{containerPort: 9000, hostPort: 9100}]
+          volumeMounts: [{name: lab, mountPath: /lab}]
+      volumes: [{name: lab, configMap: {name: lab}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hn-a, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: hn-a}}
+  template:
+    metadata: {labels: {app: hn-a}}
+    spec:
+      hostNetwork: true
+      nodeSelector: {role: a}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          command: ["python3", "-u", "/lab/server.py", "19000"]
+          volumeMounts: [{name: lab, mountPath: /lab}]
+      volumes: [{name: lab, configMap: {name: lab}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hn-b, namespace: lab}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: hn-b}}
+  template:
+    metadata: {labels: {app: hn-b}}
+    spec:
+      hostNetwork: true
+      nodeSelector: {role: b}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: python:3.12-alpine
+          command: ["python3", "-u", "/lab/server.py", "19000"]
+          volumeMounts: [{name: lab, mountPath: /lab}]
+      volumes: [{name: lab, configMap: {name: lab}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: srv, namespace: lab}
+spec:
+  selector: {app: srv}
+  ports: [{port: 80, targetPort: 9000}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: srv-nodeport, namespace: lab}
+spec:
+  type: NodePort
+  selector: {app: srv}
+  ports: [{port: 80, targetPort: 9000, nodePort: 30001}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: srv-nodeport-local, namespace: lab}
+spec:
+  type: NodePort
+  externalTrafficPolicy: Local
+  selector: {app: srv}
+  ports: [{port: 80, targetPort: 9000, nodePort: 30002}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hn-b, namespace: lab}
+spec:
+  selector: {app: hn-b}
+  ports: [{port: 80, targetPort: 19000}]

@@ -1,0 +1,52 @@
+# Lab: OBI network flows with a node on one end.
+name: lab-net2
+on:
+  push:
+    branches: ['lab-net2']
+    paths: ['lab/net2/**', '.github/workflows/lab-net2.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  flows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # direct: pods reach node addresses without source translation, as with a CNI that
+        # gives pods addresses of the node network. masquerade: the kind default.
+        nodes: [direct, masquerade]
+    name: flows-${{ matrix.nodes }}
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cluster
+        run: |
+          uname -r
+          kind create cluster --config lab/net2/kind.yaml --wait 120s
+      - name: Node addresses without source translation
+        if: matrix.nodes == 'direct'
+        run: |
+          ips=$(kubectl get nodes -o jsonpath='{.items[*].status.addresses[?(@.type=="InternalIP")].address}')
+          for n in $(kind get nodes --name lab); do
+            for ip in $ips; do
+              docker exec "$n" iptables -t nat -I POSTROUTING 1 -d "$ip" -s 10.244.0.0/16 -j ACCEPT
+            done
+          done
+      - name: Applications
+        run: |
+          kubectl create namespace obi
+          kubectl create namespace lab
+          kubectl -n lab create configmap lab --from-file=lab/net2/server.py
+          kubectl apply -f lab/net2/apps.yaml
+          for d in cli srv hn-a hn-b; do kubectl -n lab rollout status "deploy/$d" --timeout=300s; done
+      - name: Measure
+        run: python3 lab/net2/run.py
+      - name: OBI log tail
+        if: always()
+        run: kubectl -n obi logs ds/obi --all-pods=true --tail=30 | cut -c1-300
