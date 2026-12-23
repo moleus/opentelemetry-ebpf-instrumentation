@@ -135,7 +135,8 @@ def follow_nat(manifest):
     config, tail = rest.split("\n---\n", 1)
     with open("/tmp/v1.yml", "w") as f:
         f.write("\n".join(line[4:] for line in config.splitlines()) + "\n")
-    r = subprocess.run(["docker", "run", "--rm", "-v", "/tmp/v1.yml:/c.yml", IMAGE, "config", "migrate", "/c.yml"],
+    # the agent image has no `config migrate`; the upstream binary has
+    r = subprocess.run(["docker", "run", "--rm", "-v", "/tmp/v1.yml:/c.yml", "otel/ebpf-instrument:main", "config", "migrate", "/c.yml"],
                        capture_output=True, text=True)
     print(r.stderr)
     if r.returncode != 0 or r.stdout.count("follow_nat: false") != 1:
