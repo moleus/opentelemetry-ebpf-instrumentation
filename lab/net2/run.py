@@ -96,8 +96,13 @@ def with_destination_and_nodes(lb):
     return True
 
 
+def without_services(lb):
+    return with_destination_and_nodes(lb) and "Service" not in (lb.get("k8s_src_owner_type"), lb.get("k8s_dst_owner_type"))
+
+
 RULES = [("no rule", raw), ("source node (current)", source_node), ("+ destination node", with_destination),
-         ("+ node-to-node by address", with_destination_and_nodes)]
+         ("+ node-to-node by address", with_destination_and_nodes),
+         ("+ no Service rows", without_services)]
 
 
 def side(lb, s):
@@ -124,6 +129,23 @@ def show(title, rows, subject, ips):
               f"src.node.ip={sn or '-'} dst.node.ip={dn or '-'} | {v:.0f}")
 
 
+def follow_nat(manifest):
+    """The same agent config in format v2, the only one that has deduplication.follow_nat."""
+    head, rest = manifest.split("  obi-config.yml: |\n")
+    config, tail = rest.split("\n---\n", 1)
+    with open("/tmp/v1.yml", "w") as f:
+        f.write("\n".join(line[4:] for line in config.splitlines()) + "\n")
+    r = subprocess.run(["docker", "run", "--rm", "-v", "/tmp/v1.yml:/c.yml", IMAGE, "config", "migrate", "/c.yml"],
+                       capture_output=True, text=True)
+    print(r.stderr)
+    if r.returncode != 0 or r.stdout.count("follow_nat: false") != 1:
+        sys.exit(f"migrate failed: {r.returncode}\n{r.stdout}")
+    v2 = r.stdout.replace("follow_nat: false", "follow_nat: true")
+    print(v2)
+    block = "".join(f"    {line}\n" for line in v2.splitlines())
+    return f"{head}  obi-config.yml: |\n{block}---\n{tail}"
+
+
 def main():
     all_nodes = nodes()
     node_ip = {n: v[0] for n, v in all_nodes.items()}
@@ -135,7 +157,10 @@ def main():
     for ip, cidr in all_nodes.values():
         sh("docker", "exec", "outside", "ip", "route", "add", cidr, "via", ip)
 
-    kubectl("apply", "-f", "-", data=open(f"{HERE}/obi.yaml").read().replace("__IMAGE__", IMAGE).replace("__NETWORK__\n", ""))
+    manifest = open(f"{HERE}/obi.yaml").read().replace("__IMAGE__", IMAGE).replace("__NETWORK__\n", "")
+    if os.environ.get("FOLLOW_NAT") == "1":
+        manifest = follow_nat(manifest)
+    kubectl("apply", "-f", "-", data=manifest)
     kubectl("-n", "obi", "rollout", "status", "ds/obi", "--timeout=300s")
     time.sleep(30)
 

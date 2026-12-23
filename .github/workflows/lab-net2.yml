@@ -18,9 +18,11 @@ jobs:
         # direct: pods reach node addresses without source translation, as with a CNI that
         # gives pods addresses of the node network. masquerade: the kind default.
         nodes: [direct, masquerade]
-    name: flows-${{ matrix.nodes }}
+        follow_nat: ["0", "1"]
+    name: flows-${{ matrix.nodes }}-follownat-${{ matrix.follow_nat }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+      FOLLOW_NAT: ${{ matrix.follow_nat }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
