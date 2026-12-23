@@ -1,0 +1,19 @@
+# Unit tests of the commit before the change under test, to tell old failures from new ones.
+name: lab-kafka-baseline
+on:
+  push:
+    branches: ['lab-graph']
+    paths: ['.github/workflows/lab-kafka-baseline.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@3304c99d45381f18db7606abd30be6dea3f45549
+    with:
+      ref: 3304c99d45381f18db7606abd30be6dea3f45549
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
