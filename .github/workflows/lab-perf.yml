@@ -11,17 +11,16 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: knobs2, script: run.py, variants: "base,blackbox-off,buckets-few,excl-broker,gogc200,flows1000,lean,lean-spanotel", rounds: "3", rates: "500,2000,5000", duration: "30", profile: ""}
-          - {name: code, script: run.py, variants: "img,img-cache,lean-img,lean-img-cache", rounds: "4", rates: "500,2000,5000", duration: "30", profile: "img-cache,lean-img-cache"}
-          - {name: conns, script: conns.py, variants: "base,scale-3,scale0,lean", rounds: "1", rates: "500", duration: "30", profile: ""}
-          - {name: names, script: names.py, variants: "base,no-enrich,http0,lean,inst-all", rounds: "2", rates: "500", duration: "30", profile: ""}
-          - {name: startup, script: startup.py, variants: "base,gogc100,lean", rounds: "5", rates: "500", duration: "30", profile: ""}
-          - {name: meta, script: meta.py, variants: "base", rounds: "2", rates: "500", duration: "30", profile: ""}
+          - {name: steps-a, script: run.py, variants: "base,img-base,s1-gogc,s2-maxprocs,s3-batch,s4-cache,s5-pgo,s6-no-enrich,s7-http0,s8-no-export,full-spans,config-lossless,config-full", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "base,s8-no-export", offset: "0", cases: ""}
+          - {name: steps-b, script: run.py, variants: "base,img-base,s1-gogc,s2-maxprocs,s3-batch,s4-cache,s5-pgo,s6-no-enrich,s7-http0,s8-no-export,full-spans,config-lossless,config-full", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "", offset: "3", cases: ""}
+          - {name: conns, script: conns.py, variants: "img-base,s5-pgo,s8-no-export,full-nobatch", rounds: "2", rates: "500", duration: "30", profile: "", offset: "0", cases: "c1000,c4000,c10000,inflight3000,inflight10000,churn-fast"}
+          - {name: names, script: names.py, variants: "s8-no-export,full-inst-all", rounds: "1", rates: "500", duration: "30", profile: "", offset: "0", cases: ""}
+          - {name: startup, script: startup.py, variants: "base,s5-pgo,s8-no-export", rounds: "5", rates: "500", duration: "30", profile: "", offset: "0", cases: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
@@ -31,6 +30,8 @@ jobs:
       DURATION: ${{ matrix.duration }}
       PROFILE: ${{ matrix.profile }}
       SCRIPT: ${{ matrix.script }}
+      OFFSET: ${{ matrix.offset }}
+      CASES: ${{ matrix.cases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +60,12 @@ jobs:
       - name: Measure
         run: |
           if [ "$SCRIPT" = names.py ]; then lab/perf/tls.sh; fi
+          if [ "$VARIANTS" != "${VARIANTS#base,img-base}" ]; then
+            for tag in 7fa2dbbd7 c0c944908; do
+              docker pull -q ghcr.io/moleus/obi-agent:$tag && docker cp "$(docker create ghcr.io/moleus/obi-agent:$tag)":/obi /tmp/obi-$tag
+              echo "build of $tag:"; go version -m /tmp/obi-$tag | grep -E 'pgo|^/tmp'
+            done
+          fi
           python3 -u "lab/perf/$SCRIPT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.profile != ''
@@ -70,11 +77,3 @@ jobs:
         run: |
           kubectl get pods -A -o wide | grep -v kube-system
           kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
-  unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@7fa2dbbd7640c3a232e30fcc60ce3c8fbeedb646
-    with:
-      ref: 7fa2dbbd7640c3a232e30fcc60ce3c8fbeedb646
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write

@@ -5,6 +5,7 @@ The graph counts a request on the client node and on the server node; each side 
 number of requests that the generator made.
 """
 import json
+import os
 import time
 import urllib.parse
 
@@ -44,8 +45,9 @@ def main():
     ips = run.node_ips()
     ip = run.frontend_ip()
     node_of = {n: n for n in ips}
-    for name in run.NAMES:
-        for case in CASES:
+    cases = [c for c in os.environ.get("CASES", "").split(",") if c] or list(CASES)
+    for _, name in [(r, n) for r in range(run.ROUNDS) for n in run.NAMES]:
+        for case in cases:
             # A fresh agent for each case: full maps of one case must not hide in the next one.
             run.deploy(name)
             time.sleep(10)

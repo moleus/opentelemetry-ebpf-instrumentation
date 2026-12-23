@@ -173,6 +173,28 @@ VARIANTS.update({
     "lean-img-cache": LEAN + [NO_EXPORT, CACHED],
 })
 
+# Cumulative steps, first the ones that lose nothing. s1-s5 lose nothing in metrics and spans.
+PGO = image("c0c944908")
+BATCH = [cfg("ebpf.batch_length", 1000), cfg("ebpf.wakeup_len", 4000)]
+S1 = [REBASE, env("GOGC", "100")]
+S2 = S1 + [env("GOMAXPROCS", "2")]
+S3 = S2 + BATCH
+S4 = S3 + [CACHED]
+S5 = S4 + [PGO]
+S6 = S5 + [cfg("ebpf.payload_extraction", DELETE)]
+S7 = S6 + [cfg("ebpf.buffer_sizes", {"kafka": 8192})]
+S8 = S7 + [NO_EXPORT]
+CONFIG_LOSSLESS = [env("GOGC", "100"), env("GOMAXPROCS", "2")] + BATCH
+CONFIG_FULL = CONFIG_LOSSLESS + [cfg("ebpf.payload_extraction", DELETE), cfg("ebpf.buffer_sizes", {"kafka": 8192}),
+                                 NO_EXPORT]
+VARIANTS.update({
+    "img-base": [REBASE], "s1-gogc": S1, "s2-maxprocs": S2, "s3-batch": S3, "s4-cache": S4, "s5-pgo": S5,
+    "s6-no-enrich": S6, "s7-http0": S7, "s8-no-export": S8, "full-spans": S7 + [ratio(0.01)],
+    "config-lossless": CONFIG_LOSSLESS, "config-full": CONFIG_FULL,
+    "full-nobatch": S8 + [cfg("ebpf.batch_length", 100), cfg("ebpf.wakeup_len", DELETE)],
+    "full-inst-all": S8 + [cfg("prometheus_export.instrumentations", ["*"])],
+})
+
 
 def sh(cmd, check=True, timeout=900):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
@@ -491,7 +513,7 @@ def main():
     results = []
     for rnd in range(ROUNDS):
         # Another order in each round, so that no variant always follows the same one.
-        k = rnd * max(1, len(NAMES) // max(1, ROUNDS)) % len(NAMES)
+        k = (rnd * max(1, len(NAMES) // max(1, ROUNDS)) + int(os.environ.get("OFFSET", "0"))) % len(NAMES)
         for name in NAMES[k:] + NAMES[:k]:
             print(f"### round {rnd} variant {name}", flush=True)
             deploy(name)
