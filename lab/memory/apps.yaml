@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: apps}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: lab-db}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: lab-db}
+spec:
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: lab-control-plane}
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - {name: POSTGRES_USER, value: temporal}
+            - {name: POSTGRES_PASSWORD, value: temporal}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: lab-db}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: echo, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: echo}}
+  template:
+    metadata: {labels: {app: echo}}
+    spec:
+      containers:
+        - name: echo
+          image: hashicorp/http-echo:1.0
+          args: ["-listen=:8080", "-text=ok"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: caddy-stripped, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: caddy-stripped}}
+  template:
+    metadata: {labels: {app: caddy-stripped}}
+    spec:
+      containers:
+        - name: caddy
+          image: lab.local/caddy:stripped
+          imagePullPolicy: Never
+          command: ["/usr/local/bin/caddy-stripped", "file-server", "--listen", ":8081"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: caddy-debug, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: caddy-debug}}
+  template:
+    metadata: {labels: {app: caddy-debug}}
+    spec:
+      containers:
+        - name: caddy
+          image: lab.local/caddy:debug
+          imagePullPolicy: Never
+          command: ["/usr/local/bin/caddy-debug", "file-server", "--listen", ":8082"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: argocd, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: argocd}}
+  template:
+    metadata: {labels: {app: argocd}}
+    spec:
+      containers:
+        - name: repo-server
+          image: quay.io/argoproj/argocd:v3.6.7
+          command: ["/usr/local/bin/argocd-repo-server"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alloy, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: alloy}}
+  template:
+    metadata: {labels: {app: alloy}}
+    spec:
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.23.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: temporal, namespace: apps}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: temporal}}
+  template:
+    metadata: {labels: {app: temporal}}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: temporal
+          image: temporalio/auto-setup:1.29.7
+          env:
+            - {name: DB, value: postgres12}
+            - {name: DB_PORT, value: "5432"}
+            - {name: POSTGRES_USER, value: temporal}
+            - {name: POSTGRES_PWD, value: temporal}
+            - {name: POSTGRES_SEEDS, value: postgres.lab-db}
+            - {name: SKIP_DEFAULT_NAMESPACE_CREATION, value: "true"}
+            - {name: SKIP_ADD_CUSTOM_SEARCH_ATTRIBUTES, value: "true"}

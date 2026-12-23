@@ -1,0 +1,88 @@
+# Lab: memory of obi-agent while Go executables of different sizes appear on its node.
+name: lab-memory
+on:
+  push:
+    branches: ['lab-graph']
+    paths: ['lab/memory/**', '.github/workflows/lab-memory.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [base, memlimit200, memlimit150, gogc25, pclntab24, exclude]
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Kernel
+        run: uname -r; nproc; free -m
+      - name: Caddy, built with and without debug information
+        run: |
+          mkdir -p /tmp/caddy && cd /tmp/caddy
+          GOBIN=$PWD CGO_ENABLED=0 go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9
+          mv caddy caddy-debug
+          GOBIN=$PWD CGO_ENABLED=0 go install -trimpath -ldflags='-s -w' github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.9
+          mv caddy caddy-stripped
+          for v in debug stripped; do
+            printf 'FROM alpine:3.22\nCOPY caddy-%s /usr/local/bin/caddy-%s\n' "$v" "$v" > Dockerfile.$v
+            docker build -q -f Dockerfile.$v -t lab.local/caddy:$v .
+          done
+      - name: Cluster
+        run: |
+          kind create cluster --config lab/memory/kind.yaml --wait 120s
+          kind load docker-image --name lab lab.local/caddy:debug lab.local/caddy:stripped
+      - name: Applications
+        run: |
+          kubectl apply -f lab/memory/apps.yaml
+          kubectl -n lab-db rollout status deploy/postgres --timeout=180s
+          kubectl apply --server-side -f https://github.com/kedacore/keda/releases/download/v2.21.2/keda-2.21.2.yaml > /dev/null
+          kubectl create -f https://github.com/kyverno/kyverno/releases/download/v1.20.0/install.yaml > /dev/null
+          for ns in keda kyverno; do
+            for d in $(kubectl -n $ns get deploy -o name); do
+              kubectl -n $ns patch $d --type json -p "$(kubectl -n $ns get $d -o json | jq -c '[.spec.template.spec.containers|to_entries[]|.key as $i|.value|keys[]|select(endswith("Probe"))|{op:"remove",path:"/spec/template/spec/containers/\($i)/\(.)"}]')"
+            done
+          done
+          kubectl -n kyverno scale deploy --all --replicas=0
+          kubectl -n keda scale deploy/keda-metrics-apiserver deploy/keda-admission --replicas=0
+          # The first start of the operator creates the certificates, the first start of temporal creates its schema.
+          kubectl -n keda rollout status deploy/keda-operator --timeout=300s
+          for i in $(seq 1 60); do
+            [ -n "$(kubectl -n keda get secret kedaorg-certs -o jsonpath='{.data.ca\.crt}' 2>/dev/null)" ] && break
+            sleep 2
+          done
+          kubectl -n keda scale deploy/keda-operator --replicas=0
+          kubectl -n apps scale deploy/temporal --replicas=1
+          kubectl -n apps rollout status deploy/temporal --timeout=600s
+          kubectl -n apps wait --for=condition=ready pod -l app=temporal --timeout=600s
+          for i in $(seq 1 150); do
+            kubectl -n apps logs deploy/temporal 2>/dev/null | grep -q -m1 'Started Worker\|worker service started\|Get search attributes' && break
+            sleep 2
+          done
+          kubectl -n apps logs deploy/temporal --tail=5 | cut -c1-300
+          kubectl -n apps set env deploy/temporal SKIP_SCHEMA_SETUP=true
+          kubectl -n apps scale deploy/temporal --replicas=0
+          kubectl get pods -A
+      - name: Measure
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: python3 -u lab/memory/run.py "$VARIANT"
+      - name: Pods and warnings
+        if: always()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n obi logs ds/obi --tail=-1 | grep -E 'level=(WARN|ERROR)' | cut -c1-300 | tail -30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: memory-${{ matrix.variant }}
+          path: |
+            /tmp/lab/prof
+            /tmp/lab/log-*.txt

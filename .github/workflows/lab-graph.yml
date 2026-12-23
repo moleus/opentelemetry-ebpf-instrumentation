@@ -3,6 +3,7 @@ name: lab-graph
 on:
   push:
     branches: ['lab-graph']
+    paths: ['lab/graph/**', '.github/workflows/lab-graph.yml']
 
 permissions:
   contents: read
