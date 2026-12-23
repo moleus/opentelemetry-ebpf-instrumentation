@@ -1,0 +1,65 @@
+# Lab: Kafka spans of acks=0 producers, and the Java agent attach to a broker.
+name: lab-net2-kafka
+on:
+  push:
+    branches: ['lab-net2']
+    paths: ['lab/kafka2/**', '.github/workflows/lab-net2-kafka.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  acks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        capture: ["8192", "0"]
+    name: acks0-buffer-${{ matrix.capture }}
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cluster
+        run: kind create cluster --config lab/kafka2/kind.yaml --wait 120s
+      - name: Broker
+        run: |
+          kubectl apply -f lab/kafka2/kafka.yaml
+          kubectl -n kafka rollout status statefulset/kafka --timeout=420s
+      - name: OBI
+        run: lab/kafka2/obi.sh ${{ matrix.capture }} true
+      - name: Measure
+        run: python3 lab/kafka2/acks.py
+      - name: OBI log tail
+        if: always()
+        run: kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300
+
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: on-1, java: "true"}
+          - {name: on-2, java: "true"}
+          - {name: on-3, java: "true"}
+          - {name: off, java: "false"}
+    name: javaagent-${{ matrix.name }}
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cluster
+        run: kind create cluster --config lab/kafka2/kind.yaml --wait 120s
+      - name: Broker
+        run: |
+          kubectl apply -f lab/kafka2/kafka.yaml
+          kubectl -n kafka rollout status statefulset/kafka --timeout=420s
+      - name: Attach
+        run: lab/kafka2/attach.sh ${{ matrix.java }}

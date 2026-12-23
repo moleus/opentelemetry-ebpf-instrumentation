@@ -1,0 +1,32 @@
+# Steady load on the broker: an acks=1 producer that logs latency every 5 s, and a consumer group.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: producer, namespace: shop}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: producer}}
+  template:
+    metadata: {labels: {app: producer}}
+    spec:
+      nodeSelector: {role: apps}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: apache/kafka:3.9.1
+          command: ["/opt/kafka/bin/kafka-producer-perf-test.sh", "--topic", "orders.created", "--num-records", "100000000", "--throughput", "200", "--record-size", "1000", "--producer-props", "bootstrap.servers=kafka-0.kafka.kafka.svc.cluster.local:9092", "acks=1"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: consumer, namespace: billing}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: consumer}}
+  template:
+    metadata: {labels: {app: consumer}}
+    spec:
+      nodeSelector: {role: apps}
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: app
+          image: apache/kafka:3.9.1
+          command: ["sh", "-c", "exec /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka-0.kafka.kafka.svc.cluster.local:9092 --topic orders.created --group billing.consumer > /dev/null"]
