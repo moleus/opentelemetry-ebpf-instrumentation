@@ -25,6 +25,7 @@
 #include <generictracer/failed_connect.h>
 #include <generictracer/job_fetch.h>
 #include <generictracer/k_tracer_tailcall.h>
+#include <generictracer/kafka_produce.h>
 #include <generictracer/protocol_common.h>
 #include <generictracer/tcp_capture.h>
 
@@ -159,6 +160,28 @@ static __always_inline bool is_unix_sock_server(u8 direction, u16 orig_dport) {
     return (direction == TCP_RECV && orig_dport == 0);
 }
 
+// A Kafka Produce request with acks=0 gets no response, so the request/response pairing of
+// the generic tracker never completes for it. When the pending request is exactly one complete
+// Produce request with acks=0, no response will come: send it now and forget it. There is no
+// response to time, so the span has zero length. A Produce request with acks != 0 (or an
+// unreadable one) is never sent here: its response closes it.
+static __always_inline bool send_if_kafka_produce_without_response(tcp_req_t *req,
+                                                                   pid_connection_info_t *pid_conn) {
+    u32 captured = req->len;
+    bpf_clamp_umax(captured, sizeof(req->buf));
+    if (req->end_monotime_ns != 0 ||
+        !kafka_is_complete_acks0_produce(req->buf, captured, req->req_len)) {
+        return false;
+    }
+    bpf_dbg_printk("Kafka produce without response, sending the request");
+    req->end_monotime_ns = req->start_monotime_ns;
+    req->resp_len = 0;
+    emit_tcp_request(req, 0);
+    cleanup_trace_info(req, pid_conn);
+    bpf_map_delete_elem(&ongoing_tcp_req, pid_conn);
+    return true;
+}
+
 static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protocol_args_t *args) {
     pid_connection_info_t *pid_conn = &args->pid_conn;
     void *u_buf = (void *)args->u_buf;
@@ -264,6 +287,7 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
         }
     } else if (existing->direction == direction) {
         tcp_capture_append(existing, args);
+        send_if_kafka_produce_without_response(existing, pid_conn);
     } else {
         preempt_guarded_tail_call_static(ctx, &jump_table, k_tail_tcp_capture_response);
     }
@@ -329,7 +353,9 @@ int GUARDED_PROG(obi_tcp_capture_first, void *, ctx) {
     }
 
     tcp_capture_first(req, args);
-    bpf_map_update_elem(&ongoing_tcp_req, &args->pid_conn, req, BPF_ANY);
+    if (!send_if_kafka_produce_without_response(req, &args->pid_conn)) {
+        bpf_map_update_elem(&ongoing_tcp_req, &args->pid_conn, req, BPF_ANY);
+    }
 
     return 0;
 }

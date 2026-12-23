@@ -2826,7 +2826,11 @@ func (p *Tracer) AlreadyInstrumentedLib(_ uint64) bool {
 
 func (p *Tracer) Run(ctx context.Context, ebpfEventContext *ebpfcommon.EBPFEventContext, eventsChan *msg.Queue[[]request.Span]) {
 	defer p.closeExceptionResources()
-	parseContext := ebpfEventContext.NewParseContext(p.cfg, eventsChan, p.pidsFilter)
+	var largeBufferDrop func(uint64)
+	if p.metrics != nil {
+		largeBufferDrop = p.metrics.LargeBufferDroppedBytes
+	}
+	parseContext := ebpfEventContext.NewParseContext(p.cfg, eventsChan, p.pidsFilter, largeBufferDrop)
 	defer parseContext.Close()
 	defer func() {
 		_ = p.closeAllGoAutoSDKActivationLinks()

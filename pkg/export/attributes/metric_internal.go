@@ -22,6 +22,7 @@ type InternalMetrics struct {
 	OTELTraceExportErrors    Name
 	InstrumentedProcesses    Name
 	InstrumentationErrors    Name
+	GoInspectionSkipped      Name
 	AvoidedServices          Name
 	BuildInfo                Name
 	BpfProbeLatency          Name
@@ -33,6 +34,10 @@ type InternalMetrics struct {
 	BpfRingbufWrites         Name
 	BpfRingbufWriteFailures  Name
 	QueueCapacityRatio       Name
+	QueueLength              Name
+	LargeBufferDroppedBytes  Name
+	TraceSpansDropped        Name
+	KubePodEventsDropped     Name
 }
 
 // NewInternalMetrics builds names at call time, so an overridden VendorPrefix applies.
@@ -65,6 +70,10 @@ func NewInternalMetrics(prefix string) InternalMetrics {
 		}),
 		InstrumentationErrors: metric(Name{
 			OTEL: prefix + ".instrumentation.errors",
+			Type: InstrumentCounter,
+		}),
+		GoInspectionSkipped: metric(Name{
+			OTEL: prefix + ".go.inspection.skipped",
 			Type: InstrumentCounter,
 		}),
 		AvoidedServices: metric(Name{
@@ -117,6 +126,26 @@ func NewInternalMetrics(prefix string) InternalMetrics {
 			OTEL: prefix + ".queue.capacity.ratio",
 			Unit: "1",
 			Type: InstrumentGauge,
+		}),
+		QueueLength: metric(Name{
+			OTEL: prefix + ".queue.length",
+			Unit: "{message}",
+			Type: InstrumentGauge,
+		}),
+		LargeBufferDroppedBytes: metric(Name{
+			OTEL: prefix + ".large_buffer.dropped.bytes",
+			Unit: "By",
+			Type: InstrumentCounter,
+		}),
+		TraceSpansDropped: metric(Name{
+			OTEL: prefix + ".otel.trace.spans.dropped",
+			Unit: "1",
+			Type: InstrumentCounter,
+		}),
+		KubePodEventsDropped: metric(Name{
+			OTEL: prefix + ".kube.pod.events.dropped",
+			Unit: "1",
+			Type: InstrumentCounter,
 		}),
 	}
 }

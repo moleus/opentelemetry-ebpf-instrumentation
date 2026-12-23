@@ -129,7 +129,13 @@ func (pf *ProcessFinder) Start(ctx context.Context, opts ...ProcessFinderStartOp
 		swarm.WithID("ProcessWatcher"))
 
 	kubeEnrichedEvents := msgh.QueueFromConfig[[]Event[ProcessAttrs]](pf.cfg, pf.ctxInfo.Metrics, "kubeEnrichedEvents")
-	swi.Add(WatcherKubeEnricherProvider(pf.ctxInfo.K8sInformer, processEvents, kubeEnrichedEvents),
+	swi.Add(WatcherKubeEnricherProvider(
+		pf.ctxInfo.K8sInformer,
+		pf.cfg.Attributes.Kubernetes.PodEventQueueSize,
+		pf.ctxInfo.Metrics,
+		processEvents,
+		kubeEnrichedEvents,
+	),
 		swarm.WithID("WatcherKubeEnricher"))
 
 	enrichedProcessEvents := startConfig.enrichedProcessEvents
@@ -223,6 +229,8 @@ func newCommonTracersGroup(cfg *obi.Config, metrics imetrics.Reporter, pidFilter
 	if cfg.EBPF.CudaInstrumentationEnabled() {
 		tracers = append(tracers, gpuevent.New(pidFilter, cfg, metrics))
 	}
+
+	tracers = append(tracers, newRegisteredTracers(cfg, metrics, pidFilter)...)
 
 	return tracers
 }

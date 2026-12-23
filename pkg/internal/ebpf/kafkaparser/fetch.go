@@ -5,6 +5,7 @@ package kafkaparser // import "go.opentelemetry.io/obi/pkg/internal/ebpf/kafkapa
 
 import (
 	"errors"
+	"regexp"
 
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 )
@@ -27,6 +28,23 @@ var (
 	errOffsetExceedsPacketSize = errors.New("offset exceeds packet size")
 	errNoTopics                = errors.New("no Topics found in fetch request")
 )
+
+// Client ids that Kafka sets for its own follower and KRaft metadata fetchers.
+var replicaClientID = regexp.MustCompile(`^(broker-\d+-fetcher-\d+|raft-client-\d+)$`)
+
+// IsReplicaFetch reports whether a Fetch request replicates a log rather than consumes it.
+func IsReplicaFetch(header KafkaRequestHeader) bool {
+	// Since v15 (KIP-903) replica_id is a tagged field at the end of the request, usually past the captured bytes.
+	if header.APIVersion() >= 15 {
+		return replicaClientID.MatchString(header.ClientID())
+	}
+	r, err := header.NewBodyReader()
+	if err != nil {
+		return false
+	}
+	replicaID, err := readInt32(&r)
+	return err == nil && replicaID >= 0
+}
 
 func ParseFetchRequest(r *largebuf.LargeBufferReader, header KafkaRequestHeader) (*FetchRequest, error) {
 	if err := fetchRequestSkipUntilTopics(r, header); err != nil {
@@ -162,20 +180,20 @@ func parseFetchTopic(r *largebuf.LargeBufferReader, header KafkaRequestHeader) (
 		// if we fail to read Partition count, we can still return the topic
 		return &topic, nil
 	}
-	// Walk every partition so the reader stays aligned for the next topic. We only
-	// keep the first partition for the span, but each entry MUST be fully consumed
-	// (including its trailing fields and per-partition tagged fields); otherwise a
-	// multi-topic Fetch request mis-parses every topic after the first.
+	// Walk every partition so the reader stays aligned for the next topic. A
+	// Fetch request can ask for several partitions of one topic. Do not claim
+	// that such a network poll targets only its first partition in telemetry.
+	// Every entry MUST still be fully consumed to read subsequent topics.
 	for i := range partitionCount {
 		partition, fetchOffset, perr := parseFetchPartition(r, header)
 		if perr != nil {
 			// if we fail to parse a Partition, we can still return the topic
 			return &topic, nil
 		}
-		// Only the first partition is kept for the span; the rest are parsed
-		// solely to advance the reader (a topic can have many partitions, e.g. 47),
-		// so allocate a FetchPartition for the first entry only.
-		if i == 0 {
+		// Only a single-partition Fetch can be attributed to one partition.
+		// Multi-partition requests omit partition.id rather than reporting an
+		// arbitrary first partition as if it represented the full request.
+		if i == 0 && partitionCount == 1 {
 			topic.Partition = &FetchPartition{
 				Partition:   partition,
 				FetchOffset: fetchOffset,

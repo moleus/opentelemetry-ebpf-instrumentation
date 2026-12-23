@@ -6,6 +6,7 @@ package ebpfcommon
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -316,7 +317,7 @@ func fetchV13TwoTopics(uuid1, uuid2 kafkaparser.UUID) []byte {
 	offset++
 
 	// Fetch v13 body: replica_id, max_wait_ms, min_bytes, max_bytes, isolation_level, session_id, session_epoch.
-	binary.BigEndian.PutUint32(pkt[offset:], 1)
+	binary.BigEndian.PutUint32(pkt[offset:], math.MaxUint32) // replica_id -1: a consumer
 	offset += 4
 	binary.BigEndian.PutUint32(pkt[offset:], 1000)
 	offset += 4
@@ -1464,4 +1465,34 @@ func TestKafkaConsumerGroupsTopicBudget(t *testing.T) {
 	groups.Enrich(proc, &kafkaparser.GroupRequest{GroupID: "group", MemberID: fmt.Sprintf("member-%d", members-1), Topics: topics("commit", 10)}, nil)
 	assert.Equal(t, maxTopicsPerProcess-maxTopicsPerMember+24+10, kept())
 	assert.Equal(t, "group", groups.Lookup(proc, "commit-9"))
+}
+
+func TestKafkaSpanUnresolvedEndpointOmitsPhantomPorts(t *testing.T) {
+	for _, port := range []uint16{0, 52428, 5672, 9092} {
+		span := TCPToKafkaToSpan(&TCPRequestInfo{
+			ConnInfo: BpfConnectionInfoT{S_port: 42000, D_port: port},
+		}, &KafkaInfo{Operation: Fetch, Topic: "orders"})
+		assert.Empty(t, span.Host)
+		assert.Empty(t, span.Peer)
+		assert.Zero(t, span.HostPort)
+		assert.Zero(t, span.PeerPort)
+	}
+}
+
+// A follower broker replicates with Fetch: it is no reader of the topic.
+func TestProcessKafkaEventReplicaFetch(t *testing.T) {
+	follower := slices.Clone(fetchOrders)
+	copy(follower[26:30], []byte{0, 0, 0, 2}) // replica_id
+
+	for _, direction := range []uint8{directionSend, directionRecv} {
+		event := kafkaEventFromPid(7, 42)
+		event.Direction = direction
+		infos, ignore := processKafka(t, newTestConsumerGroups(), event, follower)
+		assert.True(t, ignore)
+		assert.Empty(t, infos)
+
+		infos, ignore = processKafka(t, newTestConsumerGroups(), event, fetchOrders)
+		assert.False(t, ignore)
+		assert.Len(t, infos, 1)
+	}
 }

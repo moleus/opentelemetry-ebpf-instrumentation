@@ -63,6 +63,32 @@ func TestPrometheusReporterQueueBufferUtilization(t *testing.T) {
 	assert.InDelta(t, 0.9, gaugeValue("traces"), 0.001)
 }
 
+func TestPrometheusReporterKubePodEventsDropped(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	reporter := NewPrometheusReporter(&InternalMetricsConfig{}, nil, registry)
+	reporter.KubePodEventsDropped("discovery")
+	reporter.KubePodEventsDropped("discovery")
+	reporter.KubePodEventsDropped("process_events")
+
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	var dropped *dto.MetricFamily
+	for _, family := range families {
+		if family.GetName() == "obi_kube_pod_events_dropped_total" {
+			dropped = family
+			break
+		}
+	}
+	require.NotNil(t, dropped)
+	require.Len(t, dropped.GetMetric(), 2)
+	values := map[string]float64{}
+	for _, metric := range dropped.GetMetric() {
+		values[metricLabels(metric)["queue"]] = metric.GetCounter().GetValue()
+	}
+	assert.Equal(t, float64(2), values["discovery"])
+	assert.Equal(t, float64(1), values["process_events"])
+}
+
 func TestPrometheusReporterBPFRingbufWriteCounts(t *testing.T) {
 	reporter := NewPrometheusReporter(&InternalMetricsConfig{}, nil, prometheus.NewRegistry())
 
@@ -87,6 +113,32 @@ func TestPrometheusReporterBPFRingbufWriteCounts(t *testing.T) {
 	gpuFailures := counterMetric(reporter.bpfRingbufFailures.WithLabelValues("gpu_events"))
 	assert.InDelta(t, 7, gpuWrites.GetCounter().GetValue(), 0)
 	assert.InDelta(t, 1, gpuFailures.GetCounter().GetValue(), 0)
+}
+
+func TestPrometheusReporterMemoryAndQueueMetrics(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	reporter := NewPrometheusReporter(&InternalMetricsConfig{}, nil, registry)
+	reporter.LargeBufferDroppedBytes(12)
+	reporter.QueueLength("traces", 3)
+	reporter.OTELTraceSpansDropped(2)
+
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	values := make(map[string]float64, len(families))
+	for _, family := range families {
+		if len(family.GetMetric()) > 0 {
+			metric := family.GetMetric()[0]
+			if metric.Gauge != nil {
+				values[family.GetName()] = metric.GetGauge().GetValue()
+			} else if metric.Counter != nil {
+				values[family.GetName()] = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	assert.Equal(t, float64(12), values["obi_large_buffer_dropped_bytes_total"])
+	assert.Equal(t, float64(3), values["obi_queue_length"])
+	assert.Equal(t, float64(2), values["obi_otel_trace_spans_dropped_total"])
+	assert.Contains(t, values, "go_memstats_heap_alloc_bytes")
 }
 
 type noopEmbeddingReporter struct {
@@ -222,4 +274,30 @@ func metricLabels(metric *dto.Metric) map[string]string {
 		labels[pair.GetName()] = pair.GetValue()
 	}
 	return labels
+}
+
+func TestPrometheusGoInspectionSkipped(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	reporter := NewPrometheusReporter(&InternalMetricsConfig{}, nil, registry)
+	reporter.GoInspectionSkipped("keda-admission-webhooks", "pclntab_too_large")
+	reporter.GoInspectionSkipped("keda-admission-webhooks", "pclntab_too_large")
+	reporter.GoInspectionSkipped("other-big", "pclntab_too_large")
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	for _, family := range families {
+		if family.GetName() != "obi_go_inspection_skipped_total" {
+			continue
+		}
+		require.Len(t, family.Metric, 2)
+		got := map[string]float64{}
+		for _, metric := range family.Metric {
+			labels := metricLabels(metric)
+			assert.Equal(t, "pclntab_too_large", labels["reason"])
+			assert.Len(t, labels, 2)
+			got[labels["process_executable_name"]] = metric.GetCounter().GetValue()
+		}
+		assert.Equal(t, map[string]float64{"keda-admission-webhooks": 2, "other-big": 1}, got)
+		return
+	}
+	t.Fatal("Go inspection counter was not registered")
 }
