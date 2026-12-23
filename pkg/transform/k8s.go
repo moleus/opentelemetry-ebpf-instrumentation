@@ -200,6 +200,7 @@ type metadataDecorator struct {
 	clusterName string
 	input       <-chan []request.Span
 	output      *msg.Queue[[]request.Span]
+	decorations map[decorationKey]decoration // used by nodeLoop only
 }
 
 func (md *metadataDecorator) nodeLoop(ctx context.Context) {
@@ -216,7 +217,7 @@ func (md *metadataDecorator) nodeLoop(ctx context.Context) {
 
 func (md *metadataDecorator) do(span *request.Span) {
 	if podMeta, containerName := md.store.PodContainerByPIDNs(span.Pid.Namespace, span.Pid.HostPID); podMeta != nil {
-		applyKubeMetadata(md.store, &span.Service, podMeta, md.clusterName, containerName)
+		md.decorate(&span.Service, podMeta, containerName)
 	} else if span.Service.Metadata == nil {
 		// do not leave the service attributes map as nil
 		span.Service.Metadata = map[attr.Name]string{}
