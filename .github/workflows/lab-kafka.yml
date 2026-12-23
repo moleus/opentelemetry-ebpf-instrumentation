@@ -10,18 +10,9 @@ permissions:
 
 jobs:
   unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@155b31d29492879aebd176ff29ac7021535c6ed2
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@44718de21b9951c951870eb4b1c4ec2ea8641d16
     with:
-      ref: 155b31d29492879aebd176ff29ac7021535c6ed2
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
-
-  unit-baseline:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@3304c99d45381f18db7606abd30be6dea3f45549
-    with:
-      ref: 3304c99d45381f18db7606abd30be6dea3f45549
+      ref: 44718de21b9951c951870eb4b1c4ec2ea8641d16
     permissions:
       contents: read
       checks: write
@@ -35,11 +26,11 @@ jobs:
       matrix:
         include:
           - {name: before, image: "3304c99d4", capture: "8192", ttl: "2m"}
-          - {name: after, image: "13f078394", capture: "8192", ttl: "2m"}
-          - {name: after-no-large-buffers, image: "13f078394", capture: "0", ttl: "2m"}
-          - {name: after-ttl-30s, image: "13f078394", capture: "8192", ttl: "30s"}
+          - {name: after, image: "44718de21", capture: "8192", ttl: "2m"}
+          - {name: after-no-large-buffers, image: "44718de21", capture: "0", ttl: "2m"}
+          - {name: after-ttl-30s, image: "44718de21", capture: "8192", ttl: "30s"}
           - {name: before-no-legacy, image: "3304c99d4", capture: "8192", ttl: "2m", legacy: "no"}
-          - {name: after-no-legacy, image: "13f078394", capture: "8192", ttl: "2m", legacy: "no"}
+          - {name: after-no-legacy, image: "44718de21", capture: "8192", ttl: "2m", legacy: "no"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
