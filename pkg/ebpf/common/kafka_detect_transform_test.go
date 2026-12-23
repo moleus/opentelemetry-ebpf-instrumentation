@@ -5,8 +5,8 @@ package ebpfcommon
 
 import (
 	"encoding/binary"
-	"math"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
