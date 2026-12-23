@@ -1,0 +1,43 @@
+# Lab: what OBI network metrics count, compared with the interface counters of the pods.
+name: lab-net
+on:
+  push:
+    branches: ['lab-graph']
+    paths: ['lab/net/**', '.github/workflows/lab-net.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: zones-before, test: zones, image: "ghcr.io/moleus/obi-agent:3304c99d4"}
+          - {name: dedup, test: dedup, image: "ghcr.io/moleus/obi-agent:3304c99d4"}
+    name: ${{ matrix.name }}
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cluster
+        run: |
+          uname -r
+          kind create cluster --config lab/net/kind.yaml --wait 120s
+      - name: Applications
+        run: |
+          kubectl create namespace obi
+          kubectl apply -f lab/net/apps.yaml
+          for d in shop/sender-cross shop/sender-same shop/sender-ext orders/sink-cross orders/sink-same orders/sink-in; do
+            kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=300s
+          done
+      - name: Measure
+        run: python3 lab/net/run.py ${{ matrix.test }}
+      - name: OBI log tail
+        if: always()
+        run: kubectl -n obi logs ds/obi --all-pods=true --tail=40 | cut -c1-300

@@ -1,0 +1,16 @@
+# Stands for CNI, kube-proxy and exporter agents: pods that share the node address.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: hostpods, namespace: obi}
+spec:
+  selector: {matchLabels: {app: hostpods}}
+  template:
+    metadata: {labels: {app: hostpods}}
+    spec:
+      hostNetwork: true
+      tolerations: [{operator: Exists}]
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: idle
+          image: python:3.12-alpine
+          command: ["python3", "-c", "import time; time.sleep(10**9)"]
