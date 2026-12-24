@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         order:
-          - {name: first, steps: "A B D C E A"}
-          - {name: second, steps: "A E D C B A"}
-          - {name: third, steps: "D C A B E A"}
+          - {name: neighbour-1, steps: "A E B E A"}
+          - {name: neighbour-2, steps: "E A B A E"}
     env:
       STEPS: ${{ matrix.order.steps }}
+      NEIGHBOUR: "1"
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -140,6 +140,22 @@ def clients():
             k("-n", ns, "rollout", "status", name, "--timeout=240s")
 
 
+def neighbour():
+    """One instrumented process beside the brokers, as a shipper or a mirror on a real node."""
+    serve = ("import threading,time,urllib.request,http.server as h\n"
+             "s=h.ThreadingHTTPServer(('',8080),h.SimpleHTTPRequestHandler)\n"
+             "threading.Thread(target=s.serve_forever,daemon=True).start()\n"
+             "while True:\n urllib.request.urlopen('http://127.0.0.1:8080/').read(); time.sleep(1)\n")
+    k("create", "namespace", "other")
+    apply([{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "neighbour", "namespace": "other"},
+            "spec": {"selector": {"matchLabels": {"app": "neighbour"}}, "template": {
+                "metadata": {"labels": {"app": "neighbour"}}, "spec": {
+                    "nodeSelector": {"role": "kafka"}, "containers": [{
+                        "name": "app", "image": "lab.local/load:1", "imagePullPolicy": "Never",
+                        "command": ["python", "-c", serve]}]}}}}])
+    k("-n", "other", "rollout", "status", "deploy/neighbour", "--timeout=240s")
+
+
 def agent(java, exclude):
     base = os.path.join(os.path.dirname(__file__), "..", "graph", "obi.yaml")
     s = open(base).read()
@@ -269,6 +285,8 @@ def measure(step, run_agent):
 def main():
     cluster()
     clients()
+    if os.environ.get("NEIGHBOUR"):
+        neighbour()
     sh("sudo", "sysctl", "-w", "kernel.bpf_stats_enabled=1")
     results = []
     for i, step in enumerate(STEPS):
