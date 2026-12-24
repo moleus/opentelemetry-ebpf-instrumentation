@@ -1956,7 +1956,7 @@ func TestKafkaServerSpanReportsClientAddress(t *testing.T) {
 
 		_, ok := attrs.Get(string(attr.ClientAddr))
 		assert.False(t, ok)
-		v, ok := attrs.Get(string(semconv.ServicePeerNameKey))
+		v, ok := attrs.Get(string(attr.ServicePeerName))
 		require.True(t, ok)
 		assert.Equal(t, "kafka-0", v.AsString())
 	})

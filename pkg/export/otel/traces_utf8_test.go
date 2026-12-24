@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/collector/pdata/ptrace"
 	"go.opentelemetry.io/otel/attribute"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
 
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/export/attributes"
@@ -35,8 +36,17 @@ type captureTraceClient struct {
 func (*captureTraceClient) Start(context.Context) error { return nil }
 func (*captureTraceClient) Stop(context.Context) error  { return nil }
 
-func (c *captureTraceClient) UploadTraces(_ context.Context, rs []*tracepb.ResourceSpans) error {
-	c.uploaded = append(c.uploaded, rs)
+func (c *captureTraceClient) UploadTraces(_ context.Context, td ptrace.Traces) error {
+	raw, err := (&ptrace.ProtoMarshaler{}).MarshalTraces(td)
+	if err != nil {
+		return err
+	}
+	// Unmarshal rejects a string that is not UTF-8, as a collector does.
+	var wire tracepb.TracesData
+	if err := proto.Unmarshal(raw, &wire); err != nil {
+		return err
+	}
+	c.uploaded = append(c.uploaded, wire.ResourceSpans)
 	return nil
 }
 
@@ -119,7 +129,7 @@ func TestTraceExportKeepsSpansWithInvalidUTF8(t *testing.T) {
 				groupFromSpanAndAttributes(&span, attrs), reporterName)
 			require.Equal(t, 1, traces.SpanCount())
 
-			// The real OTLP path: marshal, decode into the wire types, upload.
+			// The real exporter path, then the wire form of what it uploads.
 			client := &captureTraceClient{}
 			exp := newOTLPTracesExporter(otelcfg.TracesConfig{}, nil, client)
 			require.NoError(t, exp.ConsumeTraces(context.Background(), traces))
