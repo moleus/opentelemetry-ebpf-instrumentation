@@ -26,7 +26,7 @@ exit 3
 // loader of the host runs the real helper.
 func useTestHelper(t *testing.T, script string) {
 	originalHelper, originalLoader := embeddedHelper, hostLoader
-	embeddedHelper = []byte(script)
+	embeddedHelper = func() []byte { return []byte(script) }
 	hostLoader = func() (string, error) { return "/bin/sh", nil }
 	t.Cleanup(func() { embeddedHelper, hostLoader = originalHelper, originalLoader })
 }

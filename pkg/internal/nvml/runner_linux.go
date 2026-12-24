@@ -18,6 +18,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,7 +41,11 @@ const (
 )
 
 // Empty when OBI was compiled before make nvml-helper-build built the helper.
-var embeddedHelper, _ = embeddedFiles.ReadFile(path.Join("embedded", runtime.GOARCH, helperName))
+// Read on first use: ReadFile copies the helper to the heap, and only nodes with a GPU need it.
+var embeddedHelper = sync.OnceValue(func() []byte {
+	helper, _ := embeddedFiles.ReadFile(path.Join("embedded", runtime.GOARCH, helperName))
+	return helper
+})
 
 // The helper is dynamically linked, and the loader it names is the one of the
 // system that built it, such as musl on Alpine. OBI runs it with the loader of
@@ -53,7 +58,7 @@ var hostLoader = func() (string, error) { return interpreter(hostInit) }
 func Run(ctx context.Context, cfg RunnerConfig, handle func(sample.Sample), stopped func()) {
 	log := slog.With("component", "nvml.Runner")
 
-	if len(embeddedHelper) == 0 {
+	if len(embeddedHelper()) == 0 {
 		log.Error("this OBI build does not embed the NVML helper, the metrics of the NVIDIA GPUs are unavailable")
 		return
 	}
@@ -212,7 +217,7 @@ func helperFile() (*os.File, error) {
 	}
 
 	file := os.NewFile(uintptr(fd), helperName)
-	if _, err := file.Write(embeddedHelper); err != nil {
+	if _, err := file.Write(embeddedHelper()); err != nil {
 		return nil, errors.Join(fmt.Errorf("writing the NVML helper file: %w", err), file.Close())
 	}
 
