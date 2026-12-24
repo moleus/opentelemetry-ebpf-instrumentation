@@ -3,15 +3,16 @@
 import collections
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 import urllib.request
 
-WINDOW = 120
-CLIENTS = ["rdold", "rdnew", "java", "sarama", "kafkago", "franz"]
-WRITERS = ["sarama-w", "kafkago-w"]
+WINDOW = int(os.environ.get("WINDOW", "120"))
+CLIENTS = os.environ["CLIENTS"].split()
+WRITERS = os.environ.get("WRITERS", "").split()
 BROKERS = ["kafka-0", "kafka-1", "kafka-2"]
 
 

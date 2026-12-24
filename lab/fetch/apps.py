@@ -5,7 +5,10 @@ import os
 
 KAFKA = "apache/kafka:" + os.environ["KAFKA"]
 RATE = os.environ["RATE"]
-CLIENTS = ["rdold", "rdnew", "java", "sarama", "kafkago", "franz"]
+CLIENTS = os.environ["CLIENTS"].split()
+# Producers are named <library>-w<acks>: acks 0 gets no response, acks 1 does.
+WRITERS = os.environ.get("WRITERS", "").split()
+SIZE = os.environ.get("SIZE", "1")
 TLS = os.environ.get("TLS") == "1"
 BOOT = "kafka-0.kafka.kafka.svc.cluster.local:" + ("9094" if TLS else "9092")
 
@@ -93,8 +96,18 @@ if TLS:
     pod = items[-1]["spec"]["template"]["spec"]
     pod["containers"][0]["volumeMounts"] = [{"name": "certs", "mountPath": "/certs"}]
     pod["volumes"] = [{"name": "certs", "secret": {"secretName": "kafka-tls"}}]
-items.append(deploy("shop", "writer", "lab.local/load:1",
-                    ["python", "/app.py", "produce", RATE] + ["orders-" + c for c in CLIENTS]))
+if CLIENTS:
+    items.append(deploy("shop", "writer", "lab.local/load:1",
+                        ["python", "/app.py", "produce", RATE] + ["orders-" + c for c in CLIENTS]))
 items += [consumer(c) for c in CLIENTS]
-items += [tls_env(deploy("shop", c, "lab.local/load:1", ["/load", c, "orders-" + c])) for c in ("sarama-w", "kafkago-w")]
+
+
+def writer(name):
+    lib, acks = name.split("-w")
+    command = (["python", "/app.py", "write", name, acks, SIZE] if lib == "rd"
+               else ["/load", name, "orders-" + name, SIZE])
+    return tls_env(deploy("shop", name, "lab.local/load:1", command))
+
+
+items += [writer(w) for w in WRITERS]
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))

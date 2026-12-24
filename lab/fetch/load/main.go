@@ -2,10 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/IBM/sarama"
@@ -27,18 +30,16 @@ func (handler) ConsumeClaim(s sarama.ConsumerGroupSession, c sarama.ConsumerGrou
 	return nil
 }
 
-func main() {
-	lib, topic := os.Args[1], os.Args[2]
-	group, ctx := "group-"+lib, context.Background()
-	var tlsConfig *tls.Config
-	if os.Getenv("TLS") != "" {
-		broker, tlsConfig = os.Getenv("BROKER"), &tls.Config{InsecureSkipVerify: true}
-	}
+// write sends ten messages per second; with noAck the broker sends no response.
+func write(lib, clientID, topic string, noAck bool, value []byte, tlsConfig *tls.Config) {
 	switch lib {
-	case "sarama-w":
+	case "sarama":
 		cfg := sarama.NewConfig()
-		cfg.Version, cfg.ClientID = sarama.V3_6_0_0, lib
+		cfg.Version, cfg.ClientID = sarama.V3_6_0_0, clientID
 		cfg.Producer.Return.Successes = true
+		if noAck {
+			cfg.Producer.RequiredAcks = sarama.NoResponse
+		}
 		if tlsConfig != nil {
 			cfg.Net.TLS.Enable, cfg.Net.TLS.Config = true, tlsConfig
 		}
@@ -47,18 +48,40 @@ func main() {
 			log.Fatal(err)
 		}
 		for range time.Tick(100 * time.Millisecond) {
-			if _, _, err := p.SendMessage(&sarama.ProducerMessage{Topic: topic, Value: sarama.StringEncoder("x")}); err != nil {
+			if _, _, err := p.SendMessage(&sarama.ProducerMessage{Topic: topic, Value: sarama.ByteEncoder(value)}); err != nil {
 				log.Print(err)
 			}
 		}
-	case "kafkago-w":
+	case "kafkago":
 		w := &kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, BatchTimeout: time.Millisecond,
-			Transport: &kafka.Transport{ClientID: lib, TLS: tlsConfig}}
+			Transport: &kafka.Transport{ClientID: clientID, TLS: tlsConfig}}
+		if !noAck {
+			w.RequiredAcks = kafka.RequireOne
+		}
 		for range time.Tick(100 * time.Millisecond) {
-			if err := w.WriteMessages(ctx, kafka.Message{Value: []byte("x")}); err != nil {
+			if err := w.WriteMessages(context.Background(), kafka.Message{Value: value}); err != nil {
 				log.Print(err)
 			}
 		}
+	}
+	log.Fatal("unknown producer")
+}
+
+func main() {
+	lib, topic := os.Args[1], os.Args[2]
+	group, ctx := "group-"+lib, context.Background()
+	var tlsConfig *tls.Config
+	if os.Getenv("TLS") != "" {
+		broker, tlsConfig = os.Getenv("BROKER"), &tls.Config{InsecureSkipVerify: true}
+	}
+	if name, acks, ok := strings.Cut(lib, "-w"); ok {
+		size, err := strconv.Atoi(os.Args[3])
+		if err != nil {
+			log.Fatal(err)
+		}
+		write(name, lib, topic, acks == "0", bytes.Repeat([]byte("x"), size), tlsConfig)
+	}
+	switch lib {
 	case "sarama":
 		cfg := sarama.NewConfig()
 		cfg.Version = sarama.V3_6_0_0

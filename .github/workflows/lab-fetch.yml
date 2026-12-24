@@ -1,4 +1,4 @@
-# Lab: what the Kafka process metric counts, against the broker request log.
+# Lab: what the Kafka metrics count, against the broker request log: under load, without Go symbols, on arm64.
 name: lab-fetch
 on:
   push:
@@ -10,71 +10,43 @@ permissions:
 
 jobs:
   run:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.case.runner || 'ubuntu-latest' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        kafka: ["4.3.0"]
-        load: [{partitions: 6, rate: 2}]
+        case:
+          - {name: load-6p-tls, partitions: 6, rate: 5000, tls: "1", window: 60}
+          - {name: load-24p-tls, partitions: 24, rate: 5000, tls: "1", window: 60}
+          - {name: load-6p-plain, partitions: 6, rate: 5000, tls: "0", window: 60}
+          - {name: stripped-tls, partitions: 6, rate: 50, tls: "1", ldflags: "-s -w"}
+          - {name: stripped-plain, partitions: 6, rate: 50, tls: "0", ldflags: "-s -w"}
+          - {name: arm64-tls, partitions: 6, rate: 50, tls: "1", runner: ubuntu-24.04-arm, clients: "rdnew sarama kafkago franz"}
         image: ["44718de21", "1483f9f2b"]
-        tls: ["0", "1"]
     env:
-      KAFKA: ${{ matrix.kafka }}
-      RATE: ${{ matrix.load.rate }}
-      PARTITIONS: ${{ matrix.load.partitions }}
+      KAFKA: 4.3.0
+      RATE: ${{ matrix.case.rate }}
+      PARTITIONS: ${{ matrix.case.partitions }}
+      TLS: ${{ matrix.case.tls }}
+      LDFLAGS: ${{ matrix.case.ldflags }}
       IMAGE: ghcr.io/moleus/obi-agent:${{ matrix.image }}
-      TLS: ${{ matrix.tls }}
+      CLIENTS: ${{ matrix.case.clients || 'rdold sarama kafkago franz' }}
+      WRITERS: sarama-w1 kafkago-w1
+      WINDOW: ${{ matrix.case.window || 120 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Cluster
-        run: |
-          kind create cluster --config lab/fetch/kind.yaml --wait 120s
-          docker build -q -t lab.local/load:1 lab/fetch/load
-          kind load docker-image lab.local/load:1 --name lab
-      - name: Brokers and topics
-        run: |
-          python3 lab/fetch/apps.py > /tmp/apps.json
-          jq '.items |= map(select(.kind != "Deployment"))' /tmp/apps.json | kubectl apply -f -
-          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=kafka -keyout /tmp/key.pem -out /tmp/ca.pem 2>/dev/null
-          cat /tmp/key.pem /tmp/ca.pem > /tmp/keystore.pem
-          for ns in kafka billing shop; do
-            kubectl -n $ns create secret generic kafka-tls --from-file=/tmp/keystore.pem --from-file=/tmp/ca.pem
-          done
-          kubectl -n kafka rollout status statefulset/kafka --timeout=420s
-          for c in rdold rdnew java sarama kafkago franz sarama-w kafkago-w; do
-            kubectl -n kafka exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-0.kafka.kafka.svc.cluster.local:9092 \
-              --create --topic "orders-$c" --partitions "$PARTITIONS" --replication-factor 3
-          done
-          kubectl apply -f /tmp/apps.json
-          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz shop/sarama-w shop/kafkago-w; do
-            kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
-          done
-      - name: OBI
-        run: |
-          sed -e "s#__IMAGE__#${IMAGE}#" -e "s#__RATIO__#0#" -e "s#__FEATURES__#application_red#" -e "s#__NETWORK__##" \
-            -e "s#^      port: 9465#      port: 9465\n      ttl: 1h#" -e "s#,obi,legacy}#,obi,local-path-storage}#" \
-            lab/graph/obi.yaml | sed '/^    otel_traces_export:/,/^      instrumentations: \[http, kafka\]/d' > /tmp/obi.yaml
-          kubectl apply -f /tmp/obi.yaml
-          kubectl -n obi rollout status ds/obi --timeout=300s
-      - name: Connections opened before the agent
-        run: |
-          sleep 45
-          python3 lab/fetch/report.py before-reconnect | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Connections opened after the agent
-        run: |
-          kubectl -n billing rollout restart deploy
-          kubectl -n shop rollout restart deploy
-          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz shop/sarama-w shop/kafkago-w; do
-            kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
-          done
-          sleep 75
-          python3 lab/fetch/report.py after-reconnect | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Consumer and OBI log tails
+      - name: Kind
+        run: command -v kind || { go install sigs.k8s.io/kind@v0.32.0 && sudo cp "$(go env GOPATH)/bin/kind" /usr/local/bin/; }
+      - name: Scenario
+        run: lab/fetch/run.sh
+      - name: Report
         if: always()
-        run: |
-          kubectl -n billing get pods -o wide
-          for d in rdold rdnew java sarama kafkago franz; do echo "== $d"; kubectl -n billing logs "deploy/$d" --tail=5 | cut -c1-300; done
-          kubectl -n obi logs ds/obi --all-pods=true --tail=30 | cut -c1-300
+        run: cat /tmp/out/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.case.name }}-${{ matrix.image }}
+          path: /tmp/out
+          if-no-files-found: ignore

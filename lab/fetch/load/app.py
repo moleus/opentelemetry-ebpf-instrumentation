@@ -16,6 +16,15 @@ if sys.argv[1] == "consume":
     while True:
         c.poll(1.0)
 
+if sys.argv[1] == "write":
+    name, acks, size = sys.argv[2], sys.argv[3], int(sys.argv[4])
+    p = Producer({**TLS, "bootstrap.servers": os.environ.get("BROKER", BROKER), "client.id": name, "acks": int(acks),
+                  "linger.ms": 0})
+    while True:
+        p.produce("orders-" + name, b"x" * size)
+        p.poll(0)
+        time.sleep(0.1)
+
 rate, topics = float(sys.argv[2]), sys.argv[3:]
 p = Producer({"bootstrap.servers": BROKER, "client.id": "writer", "linger.ms": 0})
 due = time.monotonic()
