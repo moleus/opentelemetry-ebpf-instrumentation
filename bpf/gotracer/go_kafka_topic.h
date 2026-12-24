@@ -5,8 +5,7 @@
 
 #include <bpfcore/vmlinux.h>
 #include <bpfcore/bpf_helpers.h>
-
-#include <common/algorithm.h>
+#include <bpfcore/utils.h>
 
 // Copies a topic name from a Go string of len bytes at ptr into dst, a zeroed buffer of max
 // bytes, leaving room for the terminating NUL. A Go string has no NUL of its own: reading
