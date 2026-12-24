@@ -1,0 +1,72 @@
+# Lab: what the Kafka process metric counts, against the broker request log.
+name: lab-fetch
+on:
+  push:
+    branches: ['lab-fetch*']
+    paths: ['lab/fetch/**', '.github/workflows/lab-fetch.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kafka: ["3.9.1", "4.3.0"]
+        load: [{partitions: 1, rate: 50}, {partitions: 6, rate: 50}, {partitions: 1, rate: 2}]
+    env:
+      KAFKA: ${{ matrix.kafka }}
+      RATE: ${{ matrix.load.rate }}
+      PARTITIONS: ${{ matrix.load.partitions }}
+      IMAGE: ghcr.io/moleus/obi-agent:44718de21
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cluster
+        run: |
+          kind create cluster --config lab/fetch/kind.yaml --wait 120s
+          docker build -q -t lab.local/load:1 lab/fetch/load
+          kind load docker-image lab.local/load:1
+      - name: Brokers and topics
+        run: |
+          python3 lab/fetch/apps.py > /tmp/apps.json
+          jq '.items |= map(select(.kind != "Deployment"))' /tmp/apps.json | kubectl apply -f -
+          kubectl -n kafka rollout status statefulset/kafka --timeout=420s
+          for c in rdold rdnew java sarama kafkago franz; do
+            kubectl -n kafka exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-0.kafka.kafka.svc.cluster.local:9092 \
+              --create --topic "orders-$c" --partitions "$PARTITIONS" --replication-factor 3
+          done
+          kubectl apply -f /tmp/apps.json
+          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz; do
+            kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
+          done
+      - name: OBI
+        run: |
+          sed -e "s#__IMAGE__#${IMAGE}#" -e "s#__RATIO__#0#" -e "s#__FEATURES__#application_red#" -e "s#__NETWORK__##" \
+            -e "s#^      port: 9465#      port: 9465\n      ttl: 1h#" -e "s#,obi,legacy}#,obi,local-path-storage}#" \
+            lab/graph/obi.yaml | sed '/^    otel_traces_export:/,/^      instrumentations: \[http, kafka\]/d' > /tmp/obi.yaml
+          kubectl apply -f /tmp/obi.yaml
+          kubectl -n obi rollout status ds/obi --timeout=300s
+      - name: Connections opened before the agent
+        run: |
+          sleep 45
+          python3 lab/fetch/report.py before-reconnect | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Connections opened after the agent
+        run: |
+          kubectl -n billing rollout restart deploy
+          kubectl -n shop rollout restart deploy/writer
+          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz; do
+            kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
+          done
+          sleep 75
+          python3 lab/fetch/report.py after-reconnect | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Consumer and OBI log tails
+        if: always()
+        run: |
+          kubectl -n billing get pods -o wide
+          for d in rdold rdnew java sarama kafkago franz; do echo "== $d"; kubectl -n billing logs "deploy/$d" --tail=5 | cut -c1-300; done
+          kubectl -n obi logs ds/obi --all-pods=true --tail=30 | cut -c1-300

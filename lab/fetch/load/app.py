@@ -1,0 +1,23 @@
+"""A librdkafka consumer (argument: consume TOPIC) or a constant-rate producer (argument: produce RATE TOPIC...)."""
+import sys
+import time
+
+from confluent_kafka import Consumer, Producer
+
+BROKER = "kafka-0.kafka.kafka.svc.cluster.local:9092"
+
+if sys.argv[1] == "consume":
+    c = Consumer({"bootstrap.servers": BROKER, "group.id": "group-rdnew", "client.id": "rdnew"})
+    c.subscribe([sys.argv[2]])
+    while True:
+        c.poll(1.0)
+
+rate, topics = float(sys.argv[2]), sys.argv[3:]
+p = Producer({"bootstrap.servers": BROKER, "client.id": "writer", "linger.ms": 0})
+due = time.monotonic()
+while True:
+    for t in topics:
+        p.produce(t, b"x" * 200)
+    p.poll(0)
+    due += 1 / rate
+    time.sleep(max(0, due - time.monotonic()))
