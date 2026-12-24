@@ -195,7 +195,8 @@ func findExeSymbols(f *elf.File, wanted map[string]string, match func(string) bo
 				} else if match(name) {
 					requested, ok = strings.Clone(name), true
 				}
-				if !ok {
+				// an imported symbol has no code in this file
+				if !ok || symbol.Value == 0 {
 					continue
 				}
 
