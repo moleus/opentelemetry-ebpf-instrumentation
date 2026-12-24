@@ -64,7 +64,6 @@ type ringBufForwarder[T any] struct {
 	ringbuffer *ebpf.Map
 	closers    []io.Closer
 	items      []T
-	itemsLen   int
 	access     sync.Mutex
 	readerLock sync.Mutex
 	ticker     *time.Ticker
@@ -294,8 +293,7 @@ func (rbf *ringBufForwarder[T]) flushForShutdown(eventsReader ringBufReader) {
 }
 
 func (rbf *ringBufForwarder[T]) readAndForwardInner(ctx, drainCtx context.Context, eventsReader ringBufReader, out *msg.Queue[[]T]) {
-	rbf.items = make([]T, rbf.cfg.BatchLength)
-	rbf.itemsLen = 0
+	rbf.items = nil
 
 	if rbf.cfg.BatchTimeout > 0 {
 		rbf.ticker = time.NewTicker(rbf.cfg.BatchTimeout)
@@ -460,10 +458,9 @@ func (rbf *ringBufForwarder[T]) parserLoop(
 		// Lock once to enqueue the whole batch.
 		rbf.access.Lock()
 		for _, item := range kept {
-			rbf.items[rbf.itemsLen] = item
-			rbf.itemsLen++
-			if rbf.itemsLen == rbf.cfg.BatchLength {
-				rbf.logger.Debug("submitting batch (full)", "len", rbf.itemsLen)
+			rbf.items = append(rbf.items, item)
+			if len(rbf.items) == rbf.cfg.BatchLength {
+				rbf.logger.Debug("submitting batch (full)", "len", len(rbf.items))
 				rbf.flushEvents(ctx, out)
 				if rbf.ticker != nil {
 					rbf.ticker.Reset(rbf.cfg.BatchTimeout)
@@ -489,11 +486,13 @@ func (rbf *ringBufForwarder[T]) hasPendingReadIdleSince(now time.Time, interval 
 
 func (rbf *ringBufForwarder[T]) flushEvents(ctx context.Context, out *msg.Queue[[]T]) {
 	if rbf.metrics != nil {
-		rbf.metrics.TracerFlush(rbf.itemsLen)
+		rbf.metrics.TracerFlush(len(rbf.items))
 	}
-	out.SendCtx(ctx, rbf.items[:rbf.itemsLen])
-	rbf.items = make([]T, rbf.cfg.BatchLength)
-	rbf.itemsLen = 0
+	batch := rbf.items
+	// The receivers keep the batch. Size the next one by this one, not by BatchLength:
+	// a flush on timeout usually carries far fewer items than a full batch.
+	rbf.items = make([]T, 0, len(batch))
+	out.SendCtx(ctx, batch)
 }
 
 func (rbf *ringBufForwarder[T]) bgFlushOnTimeout(ctx context.Context, out *msg.Queue[[]T]) {
@@ -511,8 +510,8 @@ func (rbf *ringBufForwarder[T]) bgFlushOnTimeout(ctx context.Context, out *msg.Q
 func (rbf *ringBufForwarder[T]) flushPendingItems(ctx context.Context, out *msg.Queue[[]T]) {
 	rbf.access.Lock()
 	defer rbf.access.Unlock()
-	if rbf.itemsLen > 0 {
-		rbf.logger.Debug("submitting pending items", "len", rbf.itemsLen)
+	if len(rbf.items) > 0 {
+		rbf.logger.Debug("submitting pending items", "len", len(rbf.items))
 		rbf.flushEvents(ctx, out)
 	}
 }
