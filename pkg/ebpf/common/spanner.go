@@ -4,7 +4,6 @@
 package ebpfcommon // import "go.opentelemetry.io/obi/pkg/ebpf/common"
 
 import (
-	"bufio"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -192,7 +191,7 @@ func parseGoRequestLargeBuffer(
 
 	if looksLikeHTTP1Request(buffer) {
 		reqReader := buffer.NewReader()
-		req, err := http.ReadRequest(bufio.NewReader(&reqReader))
+		req, err := http.ReadRequest(newBufioReader(&reqReader, requestBuffer.Len()))
 		if err != nil {
 			slog.Debug("error parsing HTTP request from large buffer for enrichment", "error", err)
 			return nil, buffer, false

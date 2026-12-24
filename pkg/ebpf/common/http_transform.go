@@ -435,7 +435,7 @@ func HTTPInfoEventToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo) (reques
 
 	// http.ReadRequest requires a *bufio.Reader; that one allocation is unavoidable.
 	reqReader := requestBuffer.NewReader()
-	req, err := http.ReadRequest(bufio.NewReader(&reqReader))
+	req, err := http.ReadRequest(newBufioReader(&reqReader, requestBuffer.Len()))
 	resp, err2 := httpSafeParseResponse(responseBuffer, req)
 	if err != nil || err2 != nil {
 		slog.Debug("error while parsing http request or response, falling back to manual HTTP info parsing", "reqErr", err, "respErr", err2)
@@ -474,7 +474,7 @@ func httpRequestOnlyToSpan(parseCtx *EBPFParseContext, event *BPFHTTPInfo, reque
 
 	if req == nil {
 		reqReader := requestBuffer.NewReader()
-		parsed, err := http.ReadRequest(bufio.NewReader(&reqReader))
+		parsed, err := http.ReadRequest(newBufioReader(&reqReader, requestBuffer.Len()))
 		if err != nil {
 			return span
 		}
@@ -565,12 +565,17 @@ func recoverJSONBodyFromBuffer(buf *largebuf.LargeBuffer) []byte {
 	return nil
 }
 
+// newBufioReader avoids the default 4 KiB buffer for a captured message that is shorter.
+func newBufioReader(r io.Reader, size int) *bufio.Reader {
+	return bufio.NewReaderSize(r, min(size, 4096))
+}
+
 // HTTP response buffers might have been sent incomplete, before the full body.
 // Try to parse the original buffer first, if an EOF is encountered, append an empty
 // body to the buffer and try again.
 func httpSafeParseResponse(responseBuffer *largebuf.LargeBuffer, req *http.Request) (*http.Response, error) {
 	r := responseBuffer.NewReader()
-	rd := bufio.NewReader(&r)
+	rd := newBufioReader(&r, responseBuffer.Len())
 	resp, err := http.ReadResponse(rd, req)
 	if err != nil && errors.Is(err, io.ErrUnexpectedEOF) {
 		// Append empty body terminator and retry, reusing the same reader (preserves scratch).
