@@ -1296,7 +1296,7 @@ func (r *metricsReporter) otelMetricsObserved(span *request.Span) bool {
 }
 
 func (r *metricsReporter) otelSpanMetricsObserved(span *request.Span) bool {
-	return (span.Service.Features.AnySpanMetrics() || span.Service.Features.ConnectionInfo()) &&
+	return (span.Service.Features.AnySpanMetrics() || span.Service.Features.ServiceGraph() || span.Service.Features.ConnectionInfo()) &&
 		!span.Service.ExportsOTelMetricsSpan() && !span.IsDNSSpan()
 }
 
