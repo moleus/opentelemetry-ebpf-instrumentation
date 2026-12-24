@@ -6,6 +6,7 @@ package expire
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -48,4 +49,16 @@ func BenchmarkLabelsKey(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestExpiryMap_HitDoesNotAllocate(t *testing.T) {
+	m := NewExpiryMap[int](time.Now, time.Minute)
+	labels := []string{"client", "server", "kafka"}
+	m.GetOrCreate(labels, func() int { return 1 })
+
+	allocs := testing.AllocsPerRun(100, func() {
+		m.GetOrCreate(labels, func() int { return 2 })
+	})
+
+	assert.Zero(t, allocs)
 }
