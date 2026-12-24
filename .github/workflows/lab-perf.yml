@@ -16,10 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: flows, variants: "p-base,p-env,p-new", profile: "p-new", offset: "0", churn: "0", rates: "500,5000"}
-          - {name: noflows, variants: "g-base,g-new", profile: "g-new", offset: "0", churn: "0", rates: "500,5000"}
-          - {name: metrics, variants: "g-m-base,m-new", profile: "", offset: "0", churn: "0", rates: "500,5000"}
-          - {name: maps, variants: "p-base,p-bpfm", profile: "p-base", offset: "0", churn: "60", rates: "500"}
+          - {name: ingress, variants: "scale-2,scale-1", profile: "", offset: "0", churn: "0", rates: "500"}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
@@ -53,14 +50,13 @@ jobs:
           kind load docker-image --name lab lab.local/kload:1
       - name: Applications
         run: |
-          kubectl apply -f lab/perf/base.yaml -f lab/perf/apps.yaml -f lab/perf/idlers.yaml
+          kubectl apply -f lab/perf/base.yaml -f lab/perf/apps.yaml 
           kubectl -n kafka rollout status statefulset/kafka --timeout=300s
           kubectl -n obi rollout status deploy/otelcol --timeout=200s
-          kubectl -n idle rollout status ds/idlers --timeout=300s
           for ns in web shop billing; do kubectl -n $ns rollout status deploy --timeout=300s; done
           kubectl get pods -A -o wide | grep -v kube-system
       - name: Measure
-        run: python3 -u lab/perf/run.py
+        run: python3 -u lab/perf/ingress.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.profile != ''
         with:
