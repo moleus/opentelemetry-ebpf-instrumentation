@@ -9,25 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  bpf-unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@c289b950225099614bca6b39b195cfccef5342f3
-    with:
-      ref: c289b950225099614bca6b39b195cfccef5342f3
-
-  unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@c289b950225099614bca6b39b195cfccef5342f3
-    with:
-      ref: c289b950225099614bca6b39b195cfccef5342f3
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
-
-  verifier:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_verifier.yml@c289b950225099614bca6b39b195cfccef5342f3
-    with:
-      ref: c289b950225099614bca6b39b195cfccef5342f3
-
   run:
     runs-on: ${{ matrix.case.runner || 'ubuntu-latest' }}
     timeout-minutes: 30
@@ -35,17 +16,10 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - {name: multi-plain, tls: "0", rate: 10, clients: "rdold sarama kafkago franz", writers: "rd-wtx rd-wz", multi: "1"}
-          - {name: multi-tls, tls: "1", rate: 10, clients: "rdold sarama kafkago franz", writers: "rd-wtx rd-wz", multi: "1"}
-          - {name: topic-plain, tls: "0", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
-          - {name: rdnew-tls, tls: "1", rate: 2, clients: "rdnew rdold", writers: "rd-w1 sarama-w1"}
-          - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", clients: "sarama kafkago", writers: "sarama-w1 kafkago-w1"}
-          - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
-          - {name: rdnew-plain, tls: "0", rate: 2, clients: "rdnew rdold", writers: "rd-w1"}
-          - {name: topic-tls, tls: "1", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
           - {name: load-6p-plain, tls: "0", rate: 2000, window: 60}
           - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
-        image: ["44718de21", "c289b9502"]
+        image: ["44718de21", "452ae74c5", "9de39a834", "b72408eeb", "c289b9502"]
+        rep: [1, 2]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
@@ -69,6 +43,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: ${{ matrix.case.name }}-${{ matrix.image }}
+          name: ${{ matrix.case.name }}-${{ matrix.image }}-${{ matrix.rep }}
           path: /tmp/out
           if-no-files-found: ignore

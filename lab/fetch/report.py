@@ -74,7 +74,7 @@ def main(name):
                 j, _ = json.JSONDecoder().raw_decode(rest[rest.index("Completed request:") + 18:])
                 head = j["requestHeader"]
                 client = head.get("clientId")
-                if head.get("requestApiKeyName") == "PRODUCE" and client in WRITERS:
+                if head.get("requestApiKeyName") == "PRODUCE" and client in WRITERS + ["writer"]:
                     produced[client] += 1
                 if head.get("requestApiKeyName") != "FETCH" or client not in CLIENTS:
                     continue
@@ -102,6 +102,7 @@ def main(name):
         print(f"| {c}{suffix} | {sorted(versions[c])} | {o1[topic] - o0[topic]} | {w[0]} | {w[1]} | {w[2]} "
               f"| {total[('process', c, topic)]:.0f} | {total[('process', 'kafka', topic)]:.0f} |")
     print("\n| producer | Produce requests | agent, client side | agent, broker side |\n|---|---|---|---|")
+    print(f"| (load writer) | {produced['writer']} | | |")
     for c in WRITERS:
         print(f"| {c} | {produced[c]} | {total[('client_operation', c, 'orders-' + c)]:.0f} | {total[('client_operation', 'kafka', 'orders-' + c)]:.0f} |")
     print("\nall agent series that grew (kind, owner, topic, group: count)")
