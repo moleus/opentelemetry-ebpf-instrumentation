@@ -69,6 +69,8 @@ func write(lib, clientID, topic string, noAck bool, value []byte, tlsConfig *tls
 
 func main() {
 	lib, topic := os.Args[1], os.Args[2]
+	// The topic as a program gets it from a comma-separated list: a Go string that other bytes follow.
+	topic = strings.Split(topic+",next-item-of-the-list-"+strings.Repeat("z", 64), ",")[0]
 	group, ctx := "group-"+lib, context.Background()
 	var tlsConfig *tls.Config
 	if os.Getenv("TLS") != "" {

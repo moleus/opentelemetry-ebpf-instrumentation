@@ -1,0 +1,37 @@
+# Lab: the uprobes of three replicas of one Go binary when the agent is in the initial PID namespace, as on a node.
+name: lab-fetch-pidns
+on:
+  push:
+    branches: ['lab-fetch*']
+    paths: ['lab/fetch/pidns', '.github/workflows/lab-fetch-pidns.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        replicas: [1, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Replicas of one image
+        run: |
+          docker build -q -t load:1 lab/fetch/load
+          for i in $(seq 1 ${{ matrix.replicas }}); do docker run -d --name "load$i" load:1 /load franz orders; done
+      - name: Agent on the host
+        run: |
+          docker run -d --name obi --privileged --pid=host --network=host -v /sys/kernel/tracing:/sys/kernel/tracing \
+            -e OTEL_EBPF_AUTO_TARGET_EXE='/load' -e OTEL_EBPF_TRACE_PRINTER=text -e OTEL_EBPF_LOG_LEVEL=debug \
+            ghcr.io/moleus/obi-agent:44718de21
+          n=0
+          until [ "$(docker logs obi 2>&1 | grep -c 'instrumenting process\|reusing Generic\|new process for already')" -ge ${{ matrix.replicas }} ] || [ $n -ge 90 ]; do n=$((n+1)); sleep 2; done
+          sleep 20
+          tool=$(command -v bpftool || find /usr/lib/linux-tools* -name bpftool | head -1)
+          echo "replicas ${{ matrix.replicas }}: uprobe links on /load: $(sudo "$tool" link list | grep -c 'uprobe.multi *path /load')" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker logs obi 2>&1 | grep -E "kernel uprobe target|executable identity|instrumenting process|new process for already" | cut -c1-250 | head -20
