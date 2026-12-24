@@ -2,7 +2,7 @@
 name: lab-perf
 on:
   push:
-    branches: ['lab-perf2']
+    branches: ['lab-next-perf']
     paths: ['lab/perf/**', '.github/workflows/lab-perf.yml']
 
 permissions:
@@ -16,11 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: ingress, variants: "scale-2,scale-1", profile: "", offset: "0", churn: "0", rates: "500"}
+          - {name: code, variants: "p-base,p-code,p-pgo", profile: "", offset: "0", churn: "0", rates: "500,5000"}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
-      NEW_TAG: a954e596a
+      NEW_TAG: c289b9502
       VARIANTS: ${{ matrix.variants }}
       ROUNDS: "3"
       RATES: ${{ matrix.rates }}
@@ -56,7 +56,7 @@ jobs:
           for ns in web shop billing; do kubectl -n $ns rollout status deploy --timeout=300s; done
           kubectl get pods -A -o wide | grep -v kube-system
       - name: Measure
-        run: python3 -u lab/perf/ingress.py
+        run: python3 -u lab/perf/run.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.profile != ''
         with:

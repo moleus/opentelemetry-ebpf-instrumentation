@@ -226,6 +226,7 @@ VARIANTS.update({
     "p-base": PROD, "p-bpfm": PROD + [BPFM_OFF], "p-ctx": PROD + [CTX_OFF], "p-poll": PROD + [POLL30],
     "p-fam": PROD + FAMILIES, "p-bkt": PROD + [one_bucket], "p-env": ALL_ENV, "p-code": PROD + [NEW],
     "p-new": ALL_ENV + [NEW, features(RED, GRAPH, NET)],
+    "p-pgo": PROD + [image("a954e596a")],
     "m-base": PROD + METRICS_ONLY, "m-new": ALL_ENV + METRICS_ONLY + [NEW, features(RED, GRAPH)],
     # The same without network flows.
     "g-base": PROD + [features(RED, GRAPH, SPAN)],
