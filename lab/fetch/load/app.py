@@ -27,10 +27,16 @@ if sys.argv[1] == "write":
 
 rate, topics = float(sys.argv[2]), sys.argv[3:]
 p = Producer({"bootstrap.servers": BROKER, "client.id": "writer", "linger.ms": 0})
+# Above 100 messages per second, send in ten-millisecond bursts.
+burst = max(1, int(rate / 100))
 due = time.monotonic()
 while True:
-    for t in topics:
-        p.produce(t, b"x" * 200)
+    for _ in range(burst):
+        for t in topics:
+            try:
+                p.produce(t, b"x" * 200)
+            except BufferError:
+                p.poll(0.1)
     p.poll(0)
-    due += 1 / rate
+    due += burst / rate
     time.sleep(max(0, due - time.monotonic()))

@@ -1,14 +1,19 @@
-# Lab: what the Kafka metrics count, against the broker request log: under load, without Go symbols, on arm64.
+# Lab: the Kafka counts before and after a change of the agent, against the broker request log.
 name: lab-fetch
 on:
   push:
     branches: ['lab-fetch*']
-    paths: ['lab/fetch/**', '.github/workflows/lab-fetch.yml']
+    paths: ['lab/fetch/matrix', '.github/workflows/lab-fetch.yml']
 
 permissions:
   contents: read
 
 jobs:
+  bpf-unit:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@452ae74c502eb00f3486f393c60eb8604f43bd64
+    with:
+      ref: 452ae74c502eb00f3486f393c60eb8604f43bd64
+
   run:
     runs-on: ${{ matrix.case.runner || 'ubuntu-latest' }}
     timeout-minutes: 30
@@ -16,22 +21,27 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - {name: load-6p-tls, partitions: 6, rate: 5000, tls: "1", window: 60}
-          - {name: load-24p-tls, partitions: 24, rate: 5000, tls: "1", window: 60}
-          - {name: load-6p-plain, partitions: 6, rate: 5000, tls: "0", window: 60}
-          - {name: stripped-tls, partitions: 6, rate: 50, tls: "1", ldflags: "-s -w"}
-          - {name: stripped-plain, partitions: 6, rate: 50, tls: "0", ldflags: "-s -w"}
-          - {name: arm64-tls, partitions: 6, rate: 50, tls: "1", runner: ubuntu-24.04-arm, clients: "rdnew sarama kafkago franz"}
-        image: ["44718de21", "1483f9f2b"]
+          - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w"}
+          - {name: stripped-plain, tls: "0", rate: 2, ldflags: "-s -w"}
+          - {name: tls-idle, tls: "1", rate: 2}
+          - {name: plain-idle, tls: "0", rate: 2}
+          - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
+          - {name: load-24p-tls, tls: "1", rate: 2000, window: 60, partitions: 24}
+          - {name: arm64-stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", runner: ubuntu-24.04-arm, clients: "sarama kafkago franz"}
+          - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
+          - {name: acks0-big-tls, tls: "1", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 sarama-w1", size: 20000}
+          - {name: acks0-huge, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0", size: 300000}
+        image: ["1483f9f2b", "452ae74c5"]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
-      PARTITIONS: ${{ matrix.case.partitions }}
+      PARTITIONS: ${{ matrix.case.partitions || 6 }}
       TLS: ${{ matrix.case.tls }}
       LDFLAGS: ${{ matrix.case.ldflags }}
       IMAGE: ghcr.io/moleus/obi-agent:${{ matrix.image }}
       CLIENTS: ${{ matrix.case.clients || 'rdold sarama kafkago franz' }}
-      WRITERS: sarama-w1 kafkago-w1
+      WRITERS: ${{ matrix.case.writers || 'sarama-w1 kafkago-w1' }}
+      SIZE: ${{ matrix.case.size || 1 }}
       WINDOW: ${{ matrix.case.window || 120 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,9 +51,6 @@ jobs:
         run: command -v kind || { go install sigs.k8s.io/kind@v0.32.0 && sudo cp "$(go env GOPATH)/bin/kind" /usr/local/bin/; }
       - name: Scenario
         run: lab/fetch/run.sh
-      - name: Report
-        if: always()
-        run: cat /tmp/out/*.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

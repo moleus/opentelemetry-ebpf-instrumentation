@@ -52,6 +52,14 @@ if [ -n "${DEBUG:-}" ]; then
     echo "== $p"
     kubectl -n billing exec "$p" -- sh -c 'cat /proc/1/maps | awk "{print \$6}" | grep -E "ssl|crypto|rdkafka" | sort -u' || true
   done > "$OUT/maps.txt" 2>&1
+  # Which TLS symbols the librdkafka of the Python wheel keeps.
+  if kubectl -n billing get deploy/rdnew >/dev/null 2>&1; then
+    kubectl -n billing exec deploy/rdnew -- sh -c 'cat /usr/local/lib/python3.13/site-packages/confluent_kafka.libs/librdkafka*' > /tmp/librdkafka.so
+    for t in --syms --dyn-syms; do
+      echo "== $t"
+      readelf -W "$t" /tmp/librdkafka.so | grep -E "Symbol table| (SSL_read|SSL_write|SSL_read_ex|SSL_write_ex|BIO_write|SSL_free|rd_kafka_new)(@|$)" || true
+    done > "$OUT/symbols.txt" 2>&1
+  fi
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   sudo timeout 20 cat /sys/kernel/tracing/trace_pipe > "$OUT/bpf.txt" || true
   kubectl -n obi logs ds/obi --all-pods=true --prefix --since-time="$since" > "$OUT/obi.txt" || true

@@ -16,20 +16,18 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - {name: kafkago-produce-tls, tls: "1", clients: "", writers: "kafkago-w0"}
-          - {name: kafkago-produce-ack-tls, tls: "1", clients: "", writers: "kafkago-w1"}
-          - {name: sarama-idle-tls, tls: "1", clients: "sarama", writers: ""}
-          - {name: java-plain, tls: "0", clients: "java", writers: ""}
-          - {name: rdnew-tls, tls: "1", clients: "rdnew rdold", writers: ""}
-          - {name: acks0-big, tls: "0", clients: "", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1 sarama-w1", size: 20000}
-          - {name: acks0-small, tls: "0", clients: "", writers: "rd-w0 sarama-w0 kafkago-w0"}
-          - {name: acks0-big-tls, tls: "1", clients: "", writers: "rd-w0 sarama-w0 kafkago-w0", size: 20000}
+          - {name: java-refresh, tls: "0", clients: "java", writers: "", extra: "--consumer-property metadata.max.age.ms=20000"}
+          - {name: java-late-subscribe, tls: "1", clients: "java", writers: "", extra: "--consumer-property metadata.max.age.ms=20000"}
+          - {name: rdnew-symbols, tls: "1", clients: "rdnew", writers: ""}
+          - {name: mix-tls, tls: "1", clients: "rdold rdnew java sarama kafkago franz", writers: "sarama-w0 kafkago-w0 sarama-w1 kafkago-w1"}
+          - {name: sarama-idle-plain, tls: "0", clients: "sarama kafkago", writers: ""}
     env:
       KAFKA: 4.3.0
-      RATE: 1
-      PARTITIONS: 3
+      RATE: 2
+      PARTITIONS: 6
       TLS: ${{ matrix.case.tls }}
-      IMAGE: ghcr.io/moleus/obi-agent:1483f9f2b
+      IMAGE: ghcr.io/moleus/obi-agent:452ae74c5
+      JAVA_EXTRA: ${{ matrix.case.extra }}
       CLIENTS: ${{ matrix.case.clients }}
       WRITERS: ${{ matrix.case.writers }}
       SIZE: ${{ matrix.case.size || 1 }}

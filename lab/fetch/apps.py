@@ -54,7 +54,7 @@ def plain_consumer(c):
     if c == "java":
         return deploy("billing", c, KAFKA, ["sh", "-c",
                       f"exec /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server {BOOT} --topic {topic} "
-                      f"--group group-{c} --consumer-property client.id={c} {JAVA} >/dev/null"])
+                      f"--group group-{c} --consumer-property client.id={c} {JAVA} {os.environ.get('JAVA_EXTRA', '')} >/dev/null"])
     return deploy("billing", c, "lab.local/load:1", ["/load", c, topic])
 
 
