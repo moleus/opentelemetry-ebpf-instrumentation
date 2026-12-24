@@ -191,7 +191,7 @@ func parseGoRequestLargeBuffer(
 
 	if looksLikeHTTP1Request(buffer) {
 		reqReader := buffer.NewReader()
-		req, err := http.ReadRequest(newBufioReader(&reqReader, requestBuffer.Len()))
+		req, err := http.ReadRequest(newBufioReader(&reqReader, buffer.Len()))
 		if err != nil {
 			slog.Debug("error parsing HTTP request from large buffer for enrichment", "error", err)
 			return nil, buffer, false
