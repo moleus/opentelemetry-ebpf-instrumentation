@@ -30,7 +30,7 @@ jobs:
         run: |
           kind create cluster --config lab/fetch/kind.yaml --wait 120s
           docker build -q -t lab.local/load:1 lab/fetch/load
-          kind load docker-image lab.local/load:1
+          kind load docker-image lab.local/load:1 --name lab
       - name: Brokers and topics
         run: |
           python3 lab/fetch/apps.py > /tmp/apps.json
