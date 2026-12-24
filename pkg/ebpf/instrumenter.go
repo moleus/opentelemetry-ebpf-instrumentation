@@ -1460,6 +1460,8 @@ func resolveProbeOffsets(
 				syms = substringSyms
 			}
 			sym, ok := syms[symbolName]
+			// an imported symbol has no code in this file
+			ok = ok && sym.Value != 0
 
 			if !ok {
 				probe.Skip = true

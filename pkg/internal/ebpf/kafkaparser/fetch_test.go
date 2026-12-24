@@ -642,3 +642,19 @@ func TestValidTopicName(t *testing.T) {
 		assert.Equal(t, want, ValidTopicName(name), "%q", name)
 	}
 }
+
+func TestAppendFetchTopicKeepsOneEntryPerTopic(t *testing.T) {
+	var topics []*FetchTopic
+	for _, name := range []string{"orders", "events", "orders"} {
+		topics = appendFetchTopic(topics, &FetchTopic{Name: name, Partition: &FetchPartition{}})
+	}
+	require.Len(t, topics, 2)
+	assert.Nil(t, topics[0].Partition)
+	assert.NotNil(t, topics[1].Partition)
+
+	a, b := UUID{1}, UUID{2}
+	byID := appendFetchTopic(nil, &FetchTopic{UUID: &a})
+	byID = appendFetchTopic(byID, &FetchTopic{UUID: &b})
+	byID = appendFetchTopic(byID, &FetchTopic{UUID: &a})
+	assert.Len(t, byID, 2)
+}

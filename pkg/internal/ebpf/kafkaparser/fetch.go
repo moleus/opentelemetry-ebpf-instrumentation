@@ -140,10 +140,25 @@ func parseFetchTopics(r *largebuf.LargeBufferReader, header KafkaRequestHeader) 
 			return topics, nil
 		}
 		if topic != nil {
-			topics = append(topics, topic)
+			topics = appendFetchTopic(topics, topic)
 		}
 	}
 	return topics, nil
+}
+
+// appendFetchTopic keeps one entry per topic. librdkafka opens a new entry each time the
+// next partition belongs to another topic, so one request can name a topic many times.
+func appendFetchTopic(topics []*FetchTopic, topic *FetchTopic) []*FetchTopic {
+	for _, seen := range topics {
+		if seen.Name != topic.Name || (seen.UUID == nil) != (topic.UUID == nil) ||
+			(seen.UUID != nil && *seen.UUID != *topic.UUID) {
+			continue
+		}
+		// the request reads several partitions of the topic
+		seen.Partition = nil
+		return topics
+	}
+	return append(topics, topic)
 }
 
 func parseFetchTopic(r *largebuf.LargeBufferReader, header KafkaRequestHeader) (*FetchTopic, error) {
