@@ -17,11 +17,3 @@ jobs:
       contents: read
       checks: write
       pull-requests: write
-  unit-base:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@44718de21b9951c951870eb4b1c4ec2ea8641d16
-    with:
-      ref: 44718de21b9951c951870eb4b1c4ec2ea8641d16
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
