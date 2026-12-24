@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -626,5 +627,18 @@ func TestIsReplicaFetch(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, IsReplicaFetch(header))
 		})
+	}
+}
+
+func TestValidTopicName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"orders.created_v2-eu":    true,
+		strings.Repeat("a", 249): true,
+		strings.Repeat("a", 250): false,
+		"":                        false,
+		"orders,adjacent":         false,
+		"orders\x01\x00":          false,
+	} {
+		assert.Equal(t, want, ValidTopicName(name), "%q", name)
 	}
 }

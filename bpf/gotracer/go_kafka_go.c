@@ -23,6 +23,7 @@
 #include <common/sampling.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_kafka_topic.h>
 #include <gotracer/go_wire_conn.h>
 
 #include <gotracer/maps/kafka.h>
@@ -94,14 +95,14 @@ int GUARDED_PROG(obi_uprobe_writer_produce, struct pt_regs *, ctx) {
     if (w_ptr) {
 
         if (topic_len == 0) {
+            // the message has no topic of its own: take Writer.Topic
+            const void *writer_topic =
+                w_ptr + go_offset_of(ot, (go_offset){.v = _kafka_go_writer_topic_pos});
             topic_ptr = 0;
-            topic_len = k_max_topic_name_len - 1;
-            bpf_probe_read_user(&topic_ptr,
-                                sizeof(void *),
-                                w_ptr +
-                                    go_offset_of(ot, (go_offset){.v = _kafka_go_writer_topic_pos}));
+            bpf_probe_read_user(&topic_ptr, sizeof(topic_ptr), writer_topic);
+            bpf_probe_read_user(
+                &topic_len, sizeof(topic_len), writer_topic + k_go_string_len_offset);
         }
-        bpf_clamp_umax(topic_len, k_max_topic_name_len - 1);
 
         bpf_dbg_printk("topic_ptr=%llx", topic_ptr);
         go_addr_key_t p_key = {};
@@ -118,7 +119,7 @@ int GUARDED_PROG(obi_uprobe_writer_produce, struct pt_regs *, ctx) {
                 sample_new_trace(&topic.tp);
             }
 
-            bpf_probe_read_user(&topic.name, topic_len, topic_ptr);
+            read_kafka_topic((unsigned char *)topic.name, sizeof(topic.name), topic_ptr, topic_len);
             bpf_map_update_elem(&ongoing_produce_topics, &g_key, &topic, BPF_ANY);
         }
         bpf_map_delete_elem(&produce_traceparents, &p_key);
@@ -270,15 +271,15 @@ int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
             .start_monotime_ns = 0,
         };
 
+        const void *topic_string =
+            r_ptr + go_offset_of(ot, (go_offset){.v = _kafka_go_reader_topic_pos});
         void *topic_ptr = 0;
-        bpf_probe_read_user(&topic_ptr,
-                            sizeof(void *),
-                            r_ptr + go_offset_of(ot, (go_offset){.v = _kafka_go_reader_topic_pos}));
+        u64 topic_len = 0;
+        bpf_probe_read_user(&topic_ptr, sizeof(topic_ptr), topic_string);
+        bpf_probe_read_user(&topic_len, sizeof(topic_len), topic_string + k_go_string_len_offset);
 
         bpf_dbg_printk("topic_ptr=%llx", topic_ptr);
-        if (topic_ptr) {
-            bpf_probe_read_user(&r.topic, sizeof(r.topic), topic_ptr);
-        }
+        read_kafka_topic(r.topic, sizeof(r.topic), topic_ptr, topic_len);
 
         // conn is a *kafka.Conn, whose first field is its net.Conn
         if (go_conn_left_to_wire(conn,
