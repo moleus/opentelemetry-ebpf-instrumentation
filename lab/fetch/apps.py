@@ -6,7 +6,14 @@ import os
 KAFKA = "apache/kafka:" + os.environ["KAFKA"]
 RATE = os.environ["RATE"]
 CLIENTS = ["rdold", "rdnew", "java", "sarama", "kafkago", "franz"]
-BOOT = "kafka-0.kafka.kafka.svc.cluster.local:9092"
+TLS = os.environ.get("TLS") == "1"
+BOOT = "kafka-0.kafka.kafka.svc.cluster.local:" + ("9094" if TLS else "9092")
+
+
+KCAT = "-X security.protocol=ssl -X enable.ssl.certificate.verification=false" if TLS else ""
+JAVA = ("--consumer-property security.protocol=SSL --consumer-property ssl.truststore.type=PEM "
+        "--consumer-property ssl.truststore.location=/certs/ca.pem "
+        "--consumer-property ssl.endpoint.identification.algorithm=") if TLS else ""
 
 
 def meta(name, ns=None):
@@ -21,17 +28,30 @@ def deploy(ns, name, image, command):
                             "env": [{"name": "KAFKA_HEAP_OPTS", "value": "-Xms64m -Xmx128m"}]}]}}}}
 
 
+def tls_env(d):
+    spec = d["spec"]["template"]["spec"]
+    if TLS:
+        spec["containers"][0]["env"] += [{"name": "BROKER", "value": BOOT}, {"name": "TLS", "value": "1"}]
+        spec["containers"][0]["volumeMounts"] = [{"name": "certs", "mountPath": "/certs"}]
+        spec["volumes"] = [{"name": "certs", "secret": {"secretName": "kafka-tls"}}]
+    return d
+
+
 def consumer(c):
+    return tls_env(plain_consumer(c))
+
+
+def plain_consumer(c):
     topic = "orders-" + c
     if c == "rdold":
         return deploy("billing", c, "edenhill/kcat:1.7.1",
-                      ["sh", "-c", f"exec kcat -q -b {BOOT} -X client.id={c} -G group-{c} {topic} >/dev/null"])
+                      ["sh", "-c", f"exec kcat -q -b {BOOT} {KCAT} -X client.id={c} -G group-{c} {topic} >/dev/null"])
     if c == "rdnew":
         return deploy("billing", c, "lab.local/load:1", ["python", "/app.py", "consume", topic])
     if c == "java":
         return deploy("billing", c, KAFKA, ["sh", "-c",
                       f"exec /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server {BOOT} --topic {topic} "
-                      f"--group group-{c} --consumer-property client.id={c} >/dev/null"])
+                      f"--group group-{c} --consumer-property client.id={c} {JAVA} >/dev/null"])
     return deploy("billing", c, "lab.local/load:1", ["/load", c, topic])
 
 
@@ -48,6 +68,12 @@ env = {
     # The request log is the ground truth: one line per request with its topics and the response sizes.
     "KAFKA_LOG4J_LOGGERS": "kafka.request.logger=DEBUG",
 }
+# The listener is named TLS, not SSL: the image demands keystore files for a listener that is called SSL.
+if TLS:
+    env["KAFKA_LISTENERS"] += ",TLS://:9094"
+    env["KAFKA_LISTENER_SECURITY_PROTOCOL_MAP"] += ",TLS:SSL"
+    env.update({"KAFKA_SSL_KEYSTORE_TYPE": "PEM", "KAFKA_SSL_KEYSTORE_LOCATION": "/certs/keystore.pem",
+                "KAFKA_SSL_TRUSTSTORE_TYPE": "PEM", "KAFKA_SSL_TRUSTSTORE_LOCATION": "/certs/ca.pem"})
 items = [{"apiVersion": "v1", "kind": "Namespace", "metadata": meta(n)} for n in ("kafka", "shop", "billing")]
 items.append({"apiVersion": "v1", "kind": "Service", "metadata": meta("kafka", "kafka"), "spec": {
     "clusterIP": "None", "publishNotReadyAddresses": True, "selector": {"app": "kafka"},
@@ -59,9 +85,14 @@ items.append({"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": meta("
         "containers": [{"name": "kafka", "image": KAFKA, "command": ["sh", "-c"], "args": [
             "export KAFKA_NODE_ID=$((${HOSTNAME##*-} + 1))\n"
             "export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://$HOSTNAME.kafka.kafka.svc.cluster.local:9092\n"
-            "exec /etc/kafka/docker/run\n"],
+            + ("export KAFKA_ADVERTISED_LISTENERS=$KAFKA_ADVERTISED_LISTENERS,TLS://$HOSTNAME.kafka.kafka.svc.cluster.local:9094\n" if TLS else "")
+            + "exec /etc/kafka/docker/run\n"],
             "env": [{"name": k, "value": v} for k, v in env.items()],
             "readinessProbe": {"tcpSocket": {"port": 9092}, "periodSeconds": 5}}]}}}})
+if TLS:
+    pod = items[-1]["spec"]["template"]["spec"]
+    pod["containers"][0]["volumeMounts"] = [{"name": "certs", "mountPath": "/certs"}]
+    pod["volumes"] = [{"name": "certs", "secret": {"secretName": "kafka-tls"}}]
 items.append(deploy("shop", "writer", "lab.local/load:1",
                     ["python", "/app.py", "produce", RATE] + ["orders-" + c for c in CLIENTS]))
 items += [consumer(c) for c in CLIENTS]

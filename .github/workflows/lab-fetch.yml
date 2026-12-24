@@ -15,13 +15,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kafka: ["3.9.1", "4.3.0"]
-        load: [{partitions: 1, rate: 50}, {partitions: 6, rate: 50}, {partitions: 1, rate: 2}]
+        kafka: ["4.3.0"]
+        load: [{partitions: 1, rate: 50}, {partitions: 6, rate: 2}]
+        tls: ["0", "1"]
     env:
       KAFKA: ${{ matrix.kafka }}
       RATE: ${{ matrix.load.rate }}
       PARTITIONS: ${{ matrix.load.partitions }}
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
+      TLS: ${{ matrix.tls }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +37,11 @@ jobs:
         run: |
           python3 lab/fetch/apps.py > /tmp/apps.json
           jq '.items |= map(select(.kind != "Deployment"))' /tmp/apps.json | kubectl apply -f -
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=kafka -keyout /tmp/key.pem -out /tmp/ca.pem 2>/dev/null
+          cat /tmp/key.pem /tmp/ca.pem > /tmp/keystore.pem
+          for ns in kafka billing; do
+            kubectl -n $ns create secret generic kafka-tls --from-file=/tmp/keystore.pem --from-file=/tmp/ca.pem
+          done
           kubectl -n kafka rollout status statefulset/kafka --timeout=420s
           for c in rdold rdnew java sarama kafkago franz; do
             kubectl -n kafka exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-0.kafka.kafka.svc.cluster.local:9092 \

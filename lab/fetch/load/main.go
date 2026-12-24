@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"log"
 	"os"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-const broker = "kafka-0.kafka.kafka.svc.cluster.local:9092"
+var broker = "kafka-0.kafka.kafka.svc.cluster.local:9092"
 
 type handler struct{}
 
@@ -28,11 +29,18 @@ func (handler) ConsumeClaim(s sarama.ConsumerGroupSession, c sarama.ConsumerGrou
 func main() {
 	lib, topic := os.Args[1], os.Args[2]
 	group, ctx := "group-"+lib, context.Background()
+	var tlsConfig *tls.Config
+	if os.Getenv("TLS") != "" {
+		broker, tlsConfig = os.Getenv("BROKER"), &tls.Config{InsecureSkipVerify: true}
+	}
 	switch lib {
 	case "sarama":
 		cfg := sarama.NewConfig()
 		cfg.Version = sarama.V3_6_0_0
 		cfg.ClientID = lib
+		if tlsConfig != nil {
+			cfg.Net.TLS.Enable, cfg.Net.TLS.Config = true, tlsConfig
+		}
 		g, err := sarama.NewConsumerGroup([]string{broker}, group, cfg)
 		if err != nil {
 			log.Fatal(err)
@@ -44,14 +52,18 @@ func main() {
 		}
 	case "kafkago":
 		r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic,
-			Dialer: &kafka.Dialer{ClientID: lib}})
+			Dialer: &kafka.Dialer{ClientID: lib, TLS: tlsConfig}})
 		for {
 			if _, err := r.ReadMessage(ctx); err != nil {
 				log.Fatal(err)
 			}
 		}
 	case "franz":
-		c, err := kgo.NewClient(kgo.SeedBrokers(broker), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topic), kgo.ClientID(lib))
+		opts := []kgo.Opt{kgo.SeedBrokers(broker), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topic), kgo.ClientID(lib)}
+		if tlsConfig != nil {
+			opts = append(opts, kgo.DialTLSConfig(tlsConfig))
+		}
+		c, err := kgo.NewClient(opts...)
 		if err != nil {
 			log.Fatal(err)
 		}

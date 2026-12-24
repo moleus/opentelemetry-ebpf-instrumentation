@@ -1,4 +1,5 @@
 """A librdkafka consumer (argument: consume TOPIC) or a constant-rate producer (argument: produce RATE TOPIC...)."""
+import os
 import sys
 import time
 
@@ -6,8 +7,11 @@ from confluent_kafka import Consumer, Producer
 
 BROKER = "kafka-0.kafka.kafka.svc.cluster.local:9092"
 
+TLS = {"security.protocol": "ssl", "enable.ssl.certificate.verification": False} if os.environ.get("TLS") else {}
+
 if sys.argv[1] == "consume":
-    c = Consumer({"bootstrap.servers": BROKER, "group.id": "group-rdnew", "client.id": "rdnew"})
+    BROKER = os.environ.get("BROKER", BROKER)
+    c = Consumer({**TLS, "bootstrap.servers": BROKER, "group.id": "group-rdnew", "client.id": "rdnew"})
     c.subscribe([sys.argv[2]])
     while True:
         c.poll(1.0)
