@@ -96,4 +96,5 @@ if TLS:
 items.append(deploy("shop", "writer", "lab.local/load:1",
                     ["python", "/app.py", "produce", RATE] + ["orders-" + c for c in CLIENTS]))
 items += [consumer(c) for c in CLIENTS]
+items += [tls_env(deploy("shop", c, "lab.local/load:1", ["/load", c, "orders-" + c])) for c in ("sarama-w", "kafkago-w")]
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))

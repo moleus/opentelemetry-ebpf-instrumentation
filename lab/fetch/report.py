@@ -11,6 +11,7 @@ import urllib.request
 
 WINDOW = 120
 CLIENTS = ["rdold", "rdnew", "java", "sarama", "kafkago", "franz"]
+WRITERS = ["sarama-w", "kafkago-w"]
 BROKERS = ["kafka-0", "kafka-1", "kafka-2"]
 
 
@@ -42,7 +43,8 @@ def metrics():
             if not m:
                 continue
             labels = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', m.group(2)))
-            out[(m.group(1), labels.get("k8s_owner_name", "-"), labels.get("messaging_destination_name", "-"))] += float(m.group(3))
+            out[(m.group(1), labels.get("k8s_owner_name", "-"), labels.get("messaging_destination_name", "-"),
+                 labels.get("messaging_consumer_group_name", ""))] += float(m.group(3))
     return out
 
 
@@ -59,6 +61,7 @@ def main(name):
     # client id -> [all Fetch requests, requests that list the topic, responses with records for it]
     wire = collections.defaultdict(lambda: [0, 0, 0])
     versions = collections.defaultdict(set)
+    produced = collections.Counter()
     for b in BROKERS:
         with subprocess.Popen(["kubectl", "-n", "kafka", "logs", b, "--timestamps", "--since-time=" + t0[:19] + "Z"],
                               stdout=subprocess.PIPE, text=True) as p:
@@ -69,6 +72,8 @@ def main(name):
                 j, _ = json.JSONDecoder().raw_decode(rest[rest.index("Completed request:") + 18:])
                 head = j["requestHeader"]
                 client = head.get("clientId")
+                if head.get("requestApiKeyName") == "PRODUCE" and client in WRITERS:
+                    produced[client] += 1
                 if head.get("requestApiKeyName") != "FETCH" or client not in CLIENTS:
                     continue
                 topic = "orders-" + client
@@ -82,6 +87,9 @@ def main(name):
                 versions[client].add(head["requestApiVersion"])
 
     delta = {k: m1[k] - m0[k] for k in m1}
+    total = collections.Counter()
+    for (kind, owner, topic, _), n in delta.items():
+        total[(kind, owner, topic)] += n
     print(f"\n### window {name}, {WINDOW} s, {t0} .. {t1}")
     print("| client | Fetch ver | records written | Fetch requests | with the topic | with records | agent, client side | agent, broker side |")
     print("|---|---|---|---|---|---|---|---|")
@@ -89,8 +97,11 @@ def main(name):
         topic = "orders-" + c
         w = wire[c]
         print(f"| {c} | {sorted(versions[c])} | {o1[topic] - o0[topic]} | {w[0]} | {w[1]} | {w[2]} "
-              f"| {delta.get(('process', c, topic), 0):.0f} | {delta.get(('process', 'kafka', topic), 0):.0f} |")
-    print("\nall agent series that grew (kind, owner, topic: count)")
+              f"| {total[('process', c, topic)]:.0f} | {total[('process', 'kafka', topic)]:.0f} |")
+    print("\n| producer | Produce requests | agent, client side | agent, broker side |\n|---|---|---|---|")
+    for c in WRITERS:
+        print(f"| {c} | {produced[c]} | {total[('publish', c, 'orders-' + c)]:.0f} | {total[('publish', 'kafka', 'orders-' + c)]:.0f} |")
+    print("\nall agent series that grew (kind, owner, topic, group: count)")
     for k in sorted(delta):
         if delta[k]:
             print(" ", *k, f"{delta[k]:.0f}")

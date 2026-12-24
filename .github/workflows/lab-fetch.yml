@@ -9,6 +9,20 @@ permissions:
   contents: read
 
 jobs:
+  bpf-unit-fixed:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@1483f9f2b4436f270c5b8eca07d9c87257d6c864
+    with:
+      ref: 1483f9f2b4436f270c5b8eca07d9c87257d6c864
+
+  unit-fixed:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@1483f9f2b4436f270c5b8eca07d9c87257d6c864
+    with:
+      ref: 1483f9f2b4436f270c5b8eca07d9c87257d6c864
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -16,13 +30,14 @@ jobs:
       fail-fast: false
       matrix:
         kafka: ["4.3.0"]
-        load: [{partitions: 1, rate: 50}, {partitions: 6, rate: 2}]
+        load: [{partitions: 6, rate: 2}]
+        image: ["44718de21", "1483f9f2b"]
         tls: ["0", "1"]
     env:
       KAFKA: ${{ matrix.kafka }}
       RATE: ${{ matrix.load.rate }}
       PARTITIONS: ${{ matrix.load.partitions }}
-      IMAGE: ghcr.io/moleus/obi-agent:44718de21
+      IMAGE: ghcr.io/moleus/obi-agent:${{ matrix.image }}
       TLS: ${{ matrix.tls }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,12 +58,12 @@ jobs:
             kubectl -n $ns create secret generic kafka-tls --from-file=/tmp/keystore.pem --from-file=/tmp/ca.pem
           done
           kubectl -n kafka rollout status statefulset/kafka --timeout=420s
-          for c in rdold rdnew java sarama kafkago franz; do
+          for c in rdold rdnew java sarama kafkago franz sarama-w kafkago-w; do
             kubectl -n kafka exec kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka-0.kafka.kafka.svc.cluster.local:9092 \
               --create --topic "orders-$c" --partitions "$PARTITIONS" --replication-factor 3
           done
           kubectl apply -f /tmp/apps.json
-          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz; do
+          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz shop/sarama-w shop/kafkago-w; do
             kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
           done
       - name: OBI
@@ -65,8 +80,8 @@ jobs:
       - name: Connections opened after the agent
         run: |
           kubectl -n billing rollout restart deploy
-          kubectl -n shop rollout restart deploy/writer
-          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz; do
+          kubectl -n shop rollout restart deploy
+          for d in shop/writer billing/rdold billing/rdnew billing/java billing/sarama billing/kafkago billing/franz shop/sarama-w shop/kafkago-w; do
             kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s
           done
           sleep 75
