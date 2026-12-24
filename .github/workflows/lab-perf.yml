@@ -16,8 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: mem-a, script: run.py, variants: "base,flat-lossless,flat-full,gogc100-full,s8-no-export", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "base,flat-full", offset: "0", cases: ""}
-          - {name: mem-b, script: run.py, variants: "base,flat-lossless,flat-full,gogc100-full,s8-no-export", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "", offset: "2", cases: ""}
+          - {name: internal, script: run.py, variants: "s8-no-export,internal-off", rounds: "5", rates: "500,5000", duration: "30", profile: "", offset: "0", cases: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4

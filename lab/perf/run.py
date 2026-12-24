@@ -198,6 +198,7 @@ VARIANTS.update({
     "flat-full": [CACHED, env("GOMAXPROCS", "2"), cfg("ebpf.wakeup_len", 4000),
                   cfg("ebpf.payload_extraction", DELETE), cfg("ebpf.buffer_sizes", {"kafka": 8192}), NO_EXPORT],
     "gogc100-full": S8 + [cfg("ebpf.batch_length", 100)],
+    "internal-off": S8 + [env("OTEL_EBPF_INTERNAL_METRICS_EXPORTER", "disabled")],
 })
 
 
