@@ -9,20 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  bpf-unit-fixed:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@1483f9f2b4436f270c5b8eca07d9c87257d6c864
-    with:
-      ref: 1483f9f2b4436f270c5b8eca07d9c87257d6c864
-
-  unit-fixed:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@1483f9f2b4436f270c5b8eca07d9c87257d6c864
-    with:
-      ref: 1483f9f2b4436f270c5b8eca07d9c87257d6c864
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write
-
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,7 +40,7 @@ jobs:
           jq '.items |= map(select(.kind != "Deployment"))' /tmp/apps.json | kubectl apply -f -
           openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=kafka -keyout /tmp/key.pem -out /tmp/ca.pem 2>/dev/null
           cat /tmp/key.pem /tmp/ca.pem > /tmp/keystore.pem
-          for ns in kafka billing; do
+          for ns in kafka billing shop; do
             kubectl -n $ns create secret generic kafka-tls --from-file=/tmp/keystore.pem --from-file=/tmp/ca.pem
           done
           kubectl -n kafka rollout status statefulset/kafka --timeout=420s

@@ -39,7 +39,7 @@ def metrics():
     for n in nodes:
         text = urllib.request.urlopen(f"http://{n}:9465/metrics", timeout=20).read().decode()
         for line in text.splitlines():
-            m = re.match(r"messaging_(process|publish)_duration_seconds_count\{(.*)\} (\S+)$", line)
+            m = re.match(r"messaging_(process|client_operation)_duration_seconds_count\{(.*)\} (\S+)$", line)
             if not m:
                 continue
             labels = dict(re.findall(r'(\w+)="((?:[^"\\]|\\.)*)"', m.group(2)))
@@ -100,7 +100,7 @@ def main(name):
               f"| {total[('process', c, topic)]:.0f} | {total[('process', 'kafka', topic)]:.0f} |")
     print("\n| producer | Produce requests | agent, client side | agent, broker side |\n|---|---|---|---|")
     for c in WRITERS:
-        print(f"| {c} | {produced[c]} | {total[('publish', c, 'orders-' + c)]:.0f} | {total[('publish', 'kafka', 'orders-' + c)]:.0f} |")
+        print(f"| {c} | {produced[c]} | {total[('client_operation', c, 'orders-' + c)]:.0f} | {total[('client_operation', 'kafka', 'orders-' + c)]:.0f} |")
     print("\nall agent series that grew (kind, owner, topic, group: count)")
     for k in sorted(delta):
         if delta[k]:
