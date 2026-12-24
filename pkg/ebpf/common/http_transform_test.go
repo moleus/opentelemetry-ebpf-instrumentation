@@ -1136,3 +1136,15 @@ func TestHTTPInfoEventToSpan_NoEnrichmentNoHeaders(t *testing.T) {
 	assert.Nil(t, span.RequestHeaders)
 	assert.Equal(t, "/a", span.Path)
 }
+
+func TestNewBufioReaderFitsTheMessage(t *testing.T) {
+	message := "GET /x HTTP/1.1\r\nHost: example.com\r\n\r\n"
+
+	reader := newBufioReader(strings.NewReader(message), len(message))
+	req, err := http.ReadRequest(reader)
+
+	require.NoError(t, err)
+	assert.Equal(t, "example.com", req.Host)
+	assert.Equal(t, len(message), reader.Size())
+	assert.Equal(t, 4096, newBufioReader(strings.NewReader(message), 1<<20).Size())
+}
