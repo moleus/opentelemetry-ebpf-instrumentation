@@ -1,0 +1,39 @@
+# Lab: the price of the agent on the nodes of Kafka brokers with TLS listeners.
+name: lab-broker
+on:
+  push:
+    branches: ['lab-fetch*']
+    paths: ['lab/broker/**', '.github/workflows/lab-broker.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        order:
+          - {name: first, steps: "A B D C E A"}
+          - {name: second, steps: "A E D C B A"}
+          - {name: third, steps: "D C A B E A"}
+    env:
+      STEPS: ${{ matrix.order.steps }}
+      IMAGE: ghcr.io/moleus/obi-agent:44718de21
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scenario
+        run: lab/broker/run.sh
+      - name: Report
+        if: always()
+        run: grep -E "^(\||RESULT)" /tmp/broker.txt >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: broker-${{ matrix.order.name }}
+          path: /tmp/broker.txt
+          if-no-files-found: ignore
