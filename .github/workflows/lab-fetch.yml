@@ -37,7 +37,7 @@ jobs:
           - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", clients: "sarama kafkago", writers: "sarama-w1 kafkago-w1"}
           - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
           - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
-        image: ["b72408eee"]
+        image: ["b72408eeb"]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
