@@ -6,6 +6,7 @@ package expire // import "go.opentelemetry.io/obi/pkg/export/expire"
 import (
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,10 +20,12 @@ type ExpiryMap[T any] struct {
 	mt      sync.RWMutex
 	ttl     time.Duration
 	entries map[string]*entry[T]
+	// base keeps lastAccess comparisons on the monotonic clock
+	base time.Time
 }
 
 type entry[T any] struct {
-	lastAccess  time.Time
+	lastAccess  atomic.Int64 // nanoseconds since ExpiryMap.base
 	labelValues []string
 	val         T
 }
@@ -36,6 +39,7 @@ func NewExpiryMap[T any](clock Clock, ttl time.Duration) *ExpiryMap[T] {
 		ttl:     ttl,
 		entries: map[string]*entry[T]{},
 		clock:   clock,
+		base:    clock(),
 	}
 	return em
 }
@@ -45,26 +49,28 @@ func NewExpiryMap[T any](clock Clock, ttl time.Duration) *ExpiryMap[T] {
 // label values is accessed for the first time, a new instance is created.
 // If not, a cached copy is returned and the "last access" cache time is updated.
 func (ex *ExpiryMap[T]) GetOrCreate(lbls []string, instancer func() T) T {
-	now := ex.clock()
+	now := int64(ex.clock().Sub(ex.base))
 
-	h := LabelsKey(lbls)
+	// A hit allocates nothing: the key is built on the stack and string(key)
+	// in a map index does not copy it.
+	var buf [512]byte
+	key := appendLabelsKey(buf[:0], lbls)
 	ex.mt.RLock()
-	e, ok := ex.entries[h]
+	e, ok := ex.entries[string(key)]
 	ex.mt.RUnlock()
 	if ok {
-		ex.mt.Lock()
-		e.lastAccess = now
-		ex.mt.Unlock()
+		e.lastAccess.Store(now)
 		return e.val
 	}
 	ex.mt.Lock()
+	defer ex.mt.Unlock()
 	instance := instancer()
-	ex.entries[h] = &entry[T]{
+	e = &entry[T]{
 		labelValues: lbls,
-		lastAccess:  now,
 		val:         instance,
 	}
-	ex.mt.Unlock()
+	e.lastAccess.Store(now)
+	ex.entries[string(key)] = e
 	return instance
 }
 
@@ -92,9 +98,9 @@ func (ex *ExpiryMap[T]) DeleteExpired() []T {
 	var delKeys []string
 	var delEntries []T
 	ex.mt.RLock()
-	now := ex.clock()
+	now := ex.clock().Sub(ex.base)
 	for k, e := range ex.entries {
-		if now.Sub(e.lastAccess) > ex.ttl {
+		if now-time.Duration(e.lastAccess.Load()) > ex.ttl {
 			delKeys = append(delKeys, k)
 			delEntries = append(delEntries, e.val)
 		}
@@ -142,11 +148,14 @@ func LabelsKey(labels []string) string {
 			size++
 		}
 	}
-	key := make([]byte, 0, size)
+	return string(appendLabelsKey(make([]byte, 0, size), labels))
+}
+
+func appendLabelsKey(key []byte, labels []string) []byte {
 	for _, label := range labels {
 		key = strconv.AppendInt(key, int64(len(label)), 10)
 		key = append(key, ':')
 		key = append(key, label...)
 	}
-	return string(key)
+	return key
 }
