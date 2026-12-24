@@ -371,3 +371,20 @@ func TestPopulateRangeIsBestEffort(t *testing.T) {
 		populateRange(data, 1, ^uint64(0))
 	})
 }
+
+// An imported function has no code in the file, so it is not a probe target.
+func TestFindExeSymbolsSkipsImports(t *testing.T) {
+	f, err := elf.Open("/bin/ls")
+	if err != nil {
+		t.Skip("no /bin/ls")
+	}
+	defer f.Close()
+
+	imports, err := f.ImportedSymbols()
+	require.NoError(t, err)
+	require.NotEmpty(t, imports)
+
+	found, err := FindExeSymbols(f, []string{imports[0].Name})
+	require.NoError(t, err)
+	assert.NotContains(t, found, imports[0].Name)
+}
