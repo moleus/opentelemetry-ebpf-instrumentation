@@ -23,7 +23,7 @@ jobs:
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
-      NEW_TAG: bfdd8b25a
+      NEW_TAG: a954e596a
       VARIANTS: ${{ matrix.variants }}
       ROUNDS: "3"
       RATES: "500,5000"
@@ -71,9 +71,9 @@ jobs:
           kubectl get pods -A -o wide | grep -v kube-system
           kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
   unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@bfdd8b25a9ed86e30ae8ff9b66d9f82c887b05e5
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@a954e596a363f8e59d9e9f6f4b7c32feac139cfc
     with:
-      ref: bfdd8b25a9ed86e30ae8ff9b66d9f82c887b05e5
+      ref: a954e596a363f8e59d9e9f6f4b7c32feac139cfc
     permissions:
       contents: read
       checks: write
