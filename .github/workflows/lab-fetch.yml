@@ -10,18 +10,23 @@ permissions:
 
 jobs:
   bpf-unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@b72408eeb9ee4e66d088fcabb3014ce0b7171526
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@c289b950225099614bca6b39b195cfccef5342f3
     with:
-      ref: b72408eeb9ee4e66d088fcabb3014ce0b7171526
+      ref: c289b950225099614bca6b39b195cfccef5342f3
 
   unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@b72408eeb9ee4e66d088fcabb3014ce0b7171526
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@c289b950225099614bca6b39b195cfccef5342f3
     with:
-      ref: b72408eeb9ee4e66d088fcabb3014ce0b7171526
+      ref: c289b950225099614bca6b39b195cfccef5342f3
     permissions:
       contents: read
       checks: write
       pull-requests: write
+
+  verifier:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_verifier.yml@c289b950225099614bca6b39b195cfccef5342f3
+    with:
+      ref: c289b950225099614bca6b39b195cfccef5342f3
 
   run:
     runs-on: ${{ matrix.case.runner || 'ubuntu-latest' }}
@@ -36,8 +41,11 @@ jobs:
           - {name: rdnew-tls, tls: "1", rate: 2, clients: "rdnew rdold", writers: "rd-w1 sarama-w1"}
           - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", clients: "sarama kafkago", writers: "sarama-w1 kafkago-w1"}
           - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
+          - {name: rdnew-plain, tls: "0", rate: 2, clients: "rdnew rdold", writers: "rd-w1"}
+          - {name: topic-tls, tls: "1", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
+          - {name: load-6p-plain, tls: "0", rate: 2000, window: 60}
           - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
-        image: ["b72408eeb"]
+        image: ["44718de21", "c289b9502"]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
