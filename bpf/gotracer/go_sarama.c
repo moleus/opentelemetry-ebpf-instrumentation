@@ -22,6 +22,7 @@
 #include <common/ringbuf.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_tls_conn.h>
 
 #include <gotracer/maps/kafka.h>
 
@@ -97,6 +98,8 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
             void *conn_conn_ptr =
                 (void *)(b_ptr + go_offset_of(ot, (go_offset){.v = _sarama_broker_conn_pos}));
             bpf_dbg_printk("conn_conn_ptr=%llx", conn_conn_ptr);
+            const u64 tls_type = go_offset_of(ot, (go_offset){.v = _tls_conn_type_addr});
+            bool tls = false;
             if (conn_conn_ptr) {
                 void *tcp_conn_ptr = 0;
                 bpf_probe_read(
@@ -107,6 +110,7 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
                              8)); // find conn
                 bpf_dbg_printk("tcp_conn_ptr=%llx", tcp_conn_ptr);
                 if (tcp_conn_ptr) {
+                    tls = go_conn_is_tls(tcp_conn_ptr, tls_type);
                     void *conn_ptr = 0;
                     bpf_probe_read(
                         &conn_ptr, sizeof(conn_ptr), (void *)(tcp_conn_ptr + 8)); // find conn
@@ -118,6 +122,11 @@ int GUARDED_PROG(obi_uprobe_sarama_broker_write, struct pt_regs *, ctx) {
                         }
                     }
                 }
+            }
+
+            if (tls) {
+                bpf_map_delete_elem(&ongoing_kafka_requests, &g_key);
+                return 0;
             }
 
             bpf_dbg_printk("correlation_id=%d, promise=%llx", correlation_id, invocation->promise);

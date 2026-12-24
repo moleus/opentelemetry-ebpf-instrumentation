@@ -23,6 +23,7 @@
 #include <common/sampling.h>
 
 #include <gotracer/go_common.h>
+#include <gotracer/go_tls_conn.h>
 
 #include <gotracer/maps/kafka.h>
 
@@ -208,7 +209,11 @@ int GUARDED_PROG(obi_uprobe_protocol_roundtrip_ret, struct pt_regs *, ctx) {
         bpf_dbg_printk("goroutine_addr=%lx, conn_ptr=%llx", goroutine_addr, p_ptr->conn_ptr);
         bpf_dbg_printk("msg_ptr=%llx, topic_ptr=%llx", p_ptr->msg_ptr, topic_ptr);
 
-        if (topic_ptr) {
+        off_table_t *ot = get_offsets_table();
+        const bool tls = go_conn_is_tls((void *)p_ptr->conn_ptr,
+                                        go_offset_of(ot, (go_offset){.v = _tls_conn_type_addr}));
+
+        if (topic_ptr && !tls) {
             kafka_go_req_t *trace = events_ringbuf_reserve(sizeof(kafka_go_req_t), 0);
             if (trace) {
                 trace->type = k_event_type_go_kafka_seg;
@@ -284,6 +289,11 @@ int GUARDED_PROG(obi_uprobe_reader_read, struct pt_regs *, ctx) {
                     __builtin_memset(&r.conn, 0, sizeof(connection_info_t));
                 }
             }
+        }
+
+        // conn is a *kafka.Conn, whose first field is its net.Conn
+        if (go_conn_is_tls(conn, go_offset_of(ot, (go_offset){.v = _tls_conn_type_addr}))) {
+            return 0;
         }
 
         bpf_map_update_elem(&fetch_requests, &g_key, &r, BPF_ANY);
