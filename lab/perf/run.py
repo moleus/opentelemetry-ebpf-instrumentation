@@ -193,6 +193,11 @@ VARIANTS.update({
     "config-lossless": CONFIG_LOSSLESS, "config-full": CONFIG_FULL,
     "full-nobatch": S8 + [cfg("ebpf.batch_length", 100), cfg("ebpf.wakeup_len", DELETE)],
     "full-inst-all": S8 + [cfg("prometheus_export.instrumentations", ["*"])],
+    # The same without the two settings that cost memory: GOGC stays 50 and batch_length stays 100.
+    "flat-lossless": [CACHED, env("GOMAXPROCS", "2"), cfg("ebpf.wakeup_len", 4000)],
+    "flat-full": [CACHED, env("GOMAXPROCS", "2"), cfg("ebpf.wakeup_len", 4000),
+                  cfg("ebpf.payload_extraction", DELETE), cfg("ebpf.buffer_sizes", {"kafka": 8192}), NO_EXPORT],
+    "gogc100-full": S8 + [cfg("ebpf.batch_length", 100)],
 })
 
 

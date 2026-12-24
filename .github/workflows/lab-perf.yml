@@ -16,7 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: conns-settled, script: conns.py, variants: "img-base,s8-no-export,full-nobatch", rounds: "5", rates: "500", duration: "30", profile: "", offset: "0", cases: "c1000,c10000"}
+          - {name: mem-a, script: run.py, variants: "base,flat-lossless,flat-full,gogc100-full,s8-no-export", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "base,flat-full", offset: "0", cases: ""}
+          - {name: mem-b, script: run.py, variants: "base,flat-lossless,flat-full,gogc100-full,s8-no-export", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "", offset: "2", cases: ""}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
