@@ -33,7 +33,7 @@ const (
 	maxHeldSpans = 8192
 	// spans this stage has seen, for resolving children that arrive after
 	// their parent
-	seenSpanEnds = 65536
+	seenSpanEnds = 16384
 
 	settleTick = 500 * time.Millisecond
 )
