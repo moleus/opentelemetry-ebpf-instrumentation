@@ -9,67 +9,19 @@ permissions:
   contents: read
 
 jobs:
-  run:
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: internal, script: run.py, variants: "s8-no-export,internal-off", rounds: "5", rates: "500,5000", duration: "30", profile: "", offset: "0", cases: ""}
-    name: ${{ matrix.name }}
-    env:
-      IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
-      VARIANTS: ${{ matrix.variants }}
-      ROUNDS: ${{ matrix.rounds }}
-      RATES: ${{ matrix.rates }}
-      DURATION: ${{ matrix.duration }}
-      PROFILE: ${{ matrix.profile }}
-      SCRIPT: ${{ matrix.script }}
-      OFFSET: ${{ matrix.offset }}
-      CASES: ${{ matrix.cases }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Machine
-        run: |
-          uname -r; nproc; free -m; lscpu | grep 'Model name'
-          sudo bpftool version || { sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)"; sudo bpftool version; }
-      - name: Go Kafka clients
-        run: |
-          cd lab/perf/kload
-          go mod tidy
-          CGO_ENABLED=0 go build -trimpath -o kload .
-          docker build -q -t lab.local/kload:1 .
-      - name: Cluster
-        run: |
-          kind create cluster --config lab/perf/kind.yaml --wait 120s
-          kind load docker-image --name lab lab.local/kload:1
-      - name: Applications
-        run: |
-          kubectl apply -f lab/perf/base.yaml -f lab/perf/apps.yaml
-          kubectl -n kafka rollout status statefulset/kafka --timeout=300s
-          kubectl -n obi rollout status deploy/otelcol --timeout=200s
-          for ns in web shop billing; do kubectl -n $ns rollout status deploy --timeout=300s; done
-          kubectl get pods -A -o wide | grep -v kube-system
-      - name: Measure
-        run: |
-          if [ "$SCRIPT" = names.py ]; then lab/perf/tls.sh; fi
-          if [ "$VARIANTS" != "${VARIANTS#base,img-base}" ]; then
-            for tag in 7fa2dbbd7 c0c944908; do
-              docker pull -q ghcr.io/moleus/obi-agent:$tag && docker cp "$(docker create ghcr.io/moleus/obi-agent:$tag)":/obi /tmp/obi-$tag
-              echo "build of $tag:"; go version -m /tmp/obi-$tag | grep -E 'pgo|^/tmp'
-            done
-          fi
-          python3 -u "lab/perf/$SCRIPT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.profile != ''
-        with:
-          name: prof-${{ matrix.name }}
-          path: /tmp/prof
-      - name: Pods and agent log
-        if: always()
-        run: |
-          kubectl get pods -A -o wide | grep -v kube-system
-          kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
+  unit-patched:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@c0c944908cdb20b28a57d7eb53ce7980d3a00d76
+    with:
+      ref: c0c944908cdb20b28a57d7eb53ce7980d3a00d76
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+  unit-base:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@44718de21b9951c951870eb4b1c4ec2ea8641d16
+    with:
+      ref: 44718de21b9951c951870eb4b1c4ec2ea8641d16
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
