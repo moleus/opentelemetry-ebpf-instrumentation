@@ -1,0 +1,19 @@
+# Hundreds of quiet processes on each node, as a busy node has: they cost the agent
+# only its periodic walks over processes.
+apiVersion: v1
+kind: Namespace
+metadata: {name: idle}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: idlers, namespace: idle}
+spec:
+  selector: {matchLabels: {app: idlers}}
+  template:
+    metadata: {labels: {app: idlers}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: sleepers
+          image: nginx:1.29-alpine
+          command: ["sh", "-c", "i=0; while [ $i -lt 300 ]; do sleep infinity & i=$((i+1)); done; wait"]

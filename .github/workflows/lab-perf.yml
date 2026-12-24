@@ -1,18 +1,79 @@
-# Lab: CPU, memory and added latency of obi-agent under a constant load.
+# Lab: CPU, memory and added latency of obi-agent under a constant load, and its fixed cost on a quiet node.
 name: lab-perf
 on:
   push:
-    branches: ['lab-perf']
+    branches: ['lab-perf2']
     paths: ['lab/perf/**', '.github/workflows/lab-perf.yml']
 
 permissions:
   contents: read
 
 jobs:
-  unit-patched:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@c0c944908cdb20b28a57d7eb53ce7980d3a00d76
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: walks, variants: "p-base,p-bpfm,p-ctx,p-poll", profile: "p-base", offset: "0"}
+          - {name: export, variants: "p-base,p-fam,p-bkt", profile: "p-fam", offset: "0"}
+          - {name: all, variants: "p-base,p-code,p-env,p-new", profile: "p-new", offset: "0"}
+          - {name: metrics-only, variants: "m-base,m-new", profile: "m-new", offset: "0"}
+    name: ${{ matrix.name }}
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:44718de21
+      NEW_TAG: bfdd8b25a
+      VARIANTS: ${{ matrix.variants }}
+      ROUNDS: "3"
+      RATES: "500,5000"
+      DURATION: "60"
+      SCRAPE_EVERY: "30"
+      CONNS: "64"
+      PROFILE: ${{ matrix.profile }}
+      OFFSET: ${{ matrix.offset }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Machine
+        run: |
+          uname -r; nproc; free -m; lscpu | grep 'Model name'
+          sudo bpftool version || { sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)"; sudo bpftool version; }
+      - name: Go Kafka clients
+        run: |
+          cd lab/perf/kload
+          go mod tidy
+          CGO_ENABLED=0 go build -trimpath -o kload .
+          docker build -q -t lab.local/kload:1 .
+      - name: Cluster
+        run: |
+          kind create cluster --config lab/perf/kind.yaml --wait 120s
+          kind load docker-image --name lab lab.local/kload:1
+      - name: Applications
+        run: |
+          kubectl apply -f lab/perf/base.yaml -f lab/perf/apps.yaml -f lab/perf/idlers.yaml
+          kubectl -n kafka rollout status statefulset/kafka --timeout=300s
+          kubectl -n obi rollout status deploy/otelcol --timeout=200s
+          kubectl -n idle rollout status ds/idlers --timeout=300s
+          for ns in web shop billing; do kubectl -n $ns rollout status deploy --timeout=300s; done
+          kubectl get pods -A -o wide | grep -v kube-system
+      - name: Measure
+        run: python3 -u lab/perf/run.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.profile != ''
+        with:
+          name: prof-${{ matrix.name }}
+          path: /tmp/prof
+      - name: Pods and agent log
+        if: always()
+        run: |
+          kubectl get pods -A -o wide | grep -v kube-system
+          kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
+  unit:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@bfdd8b25a9ed86e30ae8ff9b66d9f82c887b05e5
     with:
-      ref: c0c944908cdb20b28a57d7eb53ce7980d3a00d76
+      ref: bfdd8b25a9ed86e30ae8ff9b66d9f82c887b05e5
     permissions:
       contents: read
       checks: write

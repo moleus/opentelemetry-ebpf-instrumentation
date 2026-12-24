@@ -6,6 +6,7 @@ Environment: VARIANTS (comma-separated names of VARIANTS), ROUNDS, RATES, DURATI
 measurement and the summary tables at the end.
 """
 import copy
+import gzip
 import json
 import os
 import re
@@ -24,7 +25,10 @@ RATES = [int(x) for x in os.environ.get("RATES", "500,2000,5000").split(",")]
 DURATION = int(os.environ.get("DURATION", "40"))
 PROFILE = os.environ.get("PROFILE", "").split(",")
 SCRAPE = os.environ.get("SCRAPE", "1") == "1"
+SCRAPE_EVERY = int(os.environ.get("SCRAPE_EVERY", "15"))
+CONNS = int(os.environ.get("CONNS", "8"))
 MB = 1024 * 1024
+SIZES_SEEN = {}
 NODES = ["lab-control-plane", "lab-worker", "lab-worker2"]
 
 BASE_CONFIG = {
@@ -202,6 +206,27 @@ VARIANTS.update({
 })
 
 
+# The settings of the deployed agent, then one change at a time.
+def one_bucket(v):
+    cfg("prometheus_export.buckets", {"duration_histogram": [60]})(v)
+
+
+PROD = [REBASE, env("GOGC", "100")] + BATCH
+BPFM_OFF = env("OTEL_EBPF_BPF_METRIC_SCRAPE_INTERVAL", "0")
+CTX_OFF = env("OTEL_EBPF_PROCESS_CONTEXT_POLL_INTERVAL", "0")
+POLL30 = env("OTEL_EBPF_DISCOVERY_POLL_INTERVAL", "30s")
+FAMILIES = [features(RED, GRAPH, SIZES), cfg("prometheus_export.instrumentations", ["kafka"])]
+ALL_ENV = PROD + [BPFM_OFF, CTX_OFF, POLL30, one_bucket] + FAMILIES
+NEW = image(os.environ.get("NEW_TAG", "none"))
+METRICS_ONLY = [cfg("ebpf.payload_extraction", DELETE), cfg("ebpf.buffer_sizes", {"kafka": 8192}), NO_EXPORT]
+VARIANTS.update({
+    "p-base": PROD, "p-bpfm": PROD + [BPFM_OFF], "p-ctx": PROD + [CTX_OFF], "p-poll": PROD + [POLL30],
+    "p-fam": PROD + FAMILIES, "p-bkt": PROD + [one_bucket], "p-env": ALL_ENV, "p-code": PROD + [NEW],
+    "p-new": ALL_ENV + [NEW, features(RED, GRAPH)],
+    "m-base": PROD + METRICS_ONLY, "m-new": ALL_ENV + METRICS_ONLY + [NEW, features(RED, GRAPH)],
+})
+
+
 def sh(cmd, check=True, timeout=900):
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
     if check and r.returncode:
@@ -262,7 +287,7 @@ def frontend_ip():
 
 def fortio(ip, target, qps, seconds, out):
     q = urllib.parse.urlencode({
-        "url": f"http://{target}.web:8080/", "qps": qps, "t": f"{seconds}s", "c": 8, "uniform": "on",
+        "url": f"http://{target}.web:8080/", "qps": qps, "t": f"{seconds}s", "c": CONNS, "uniform": "on",
         "nocatchup": "on", "p": "50,90,99,99.9", "r": "0.00005"})
     raw = sh(f"docker exec lab-control-plane curl -s -m {seconds + 60} 'http://{ip}:8080/fortio/rest/run?{q}'")
     d = json.loads(raw)
@@ -307,7 +332,14 @@ def scrape(ips):
     series = {}
     for node, ip in ips.items():
         for port in (9465, 9466):
-            text = urllib.request.urlopen(f"http://{ip}:{port}/metrics", timeout=30).read().decode()
+            # Compressed, as vmagent asks for it.
+            req = urllib.request.Request(f"http://{ip}:{port}/metrics", headers={"Accept-Encoding": "gzip"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read()
+                if resp.headers.get("Content-Encoding") == "gzip":
+                    raw = gzip.decompress(raw)
+            SIZES_SEEN[port] = len(raw)
+            text = raw.decode()
             for line in text.splitlines():
                 m = LINE.match(line)
                 if not m:
@@ -363,7 +395,7 @@ def measure(name, rate, rnd, ips, ip):
     stop = threading.Event()
 
     def scraper():
-        while not stop.wait(15):
+        while not stop.wait(SCRAPE_EVERY):
             scrape(ips)
     if agent and SCRAPE:
         threading.Thread(target=scraper, daemon=True).start()
@@ -377,6 +409,7 @@ def measure(name, rate, rnd, ips, ip):
         t.join()
     seconds = h1["t"] - h0["t"]
     stop.set()
+    res["exposition_kib"] = {str(k): v // 1024 for k, v in SIZES_SEEN.items()}
     res["node_cores"] = round((h1["busy"] - h0["busy"]) / seconds, 3)
     res["bpf_mcores"] = round(sum(v - h0["bpf"].get(i, 0) for i, v in h1["bpf"].items()) / seconds / 1e6, 1)
     res["latency"] = lat
@@ -492,7 +525,7 @@ def summary(results):
         if name == "none":
             continue
         for key in keys:
-            mine, ref = total(name, key), total("base", key)
+            mine, ref = total(name, key), total(NAMES[0], key)
             lost = sorted(set(ref) - set(mine))
             new = sorted(set(mine) - set(ref))
             part = sum(mine.values()) / sum(ref.values()) if ref else 0
@@ -507,8 +540,8 @@ def summary(results):
         many = {k for k in total(name, "topics") if "process" in k and "multi" in k}
         print(name, "topics read by the many-topic consumer:", len(many))
     for key in ("graph", "topics", "flows", "red", "spanm", "spans"):
-        print(f"\n### {NAMES[1] if NAMES[0] == 'none' else NAMES[0]} {key}")
-        for k, v in sorted(total("base", key).items()):
+        print(f"\n### {NAMES[0]} {key}")
+        for k, v in sorted(total(NAMES[0], key).items()):
             print(f"  {k} {v:.0f}")
 
 
