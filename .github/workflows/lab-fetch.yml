@@ -10,14 +10,14 @@ permissions:
 
 jobs:
   bpf-unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@9de39a834de507e257be3fd4df94385612dd0775
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@b72408eeb9ee4e66d088fcabb3014ce0b7171526
     with:
-      ref: 9de39a834de507e257be3fd4df94385612dd0775
+      ref: b72408eeb9ee4e66d088fcabb3014ce0b7171526
 
   unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@9de39a834de507e257be3fd4df94385612dd0775
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@b72408eeb9ee4e66d088fcabb3014ce0b7171526
     with:
-      ref: 9de39a834de507e257be3fd4df94385612dd0775
+      ref: b72408eeb9ee4e66d088fcabb3014ce0b7171526
     permissions:
       contents: read
       checks: write
@@ -30,12 +30,14 @@ jobs:
       fail-fast: false
       matrix:
         case:
+          - {name: multi-plain, tls: "0", rate: 10, clients: "rdold sarama kafkago franz", writers: "rd-wtx rd-wz", multi: "1"}
+          - {name: multi-tls, tls: "1", rate: 10, clients: "rdold sarama kafkago franz", writers: "rd-wtx rd-wz", multi: "1"}
           - {name: topic-plain, tls: "0", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
-          - {name: topic-tls, tls: "1", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
           - {name: rdnew-tls, tls: "1", rate: 2, clients: "rdnew rdold", writers: "rd-w1 sarama-w1"}
-          - {name: rdnew-plain, tls: "0", rate: 2, clients: "rdnew rdold", writers: "rd-w1"}
           - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", clients: "sarama kafkago", writers: "sarama-w1 kafkago-w1"}
-        image: ["452ae74c5", "9de39a834"]
+          - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
+          - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
+        image: ["b72408eee"]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
@@ -46,6 +48,7 @@ jobs:
       CLIENTS: ${{ matrix.case.clients || 'rdold sarama kafkago franz' }}
       WRITERS: ${{ matrix.case.writers || 'sarama-w1 kafkago-w1' }}
       SIZE: ${{ matrix.case.size || 1 }}
+      MULTI: ${{ matrix.case.multi }}
       WINDOW: ${{ matrix.case.window || 120 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
