@@ -68,6 +68,7 @@ static __always_inline call_protocol_args_t *make_protocol_args(const pid_connec
     args->u_buf = (u64)u_buf;
     args->user_buf = 0;
     args->user_len = 0;
+    args->cut_len = 0;
     args->lw_thread = lw_thread;
     args->protocols = protocols;
     args->protocol_type = protocol_type_for_conn_info(info);
@@ -103,6 +104,10 @@ static __always_inline void handle_user_buf_with_connection(void *ctx,
                                                     sk);
     if (!args) {
         return;
+    }
+
+    if (user_len > (u32)bytes_len) {
+        args->cut_len = user_len - bytes_len;
     }
 
     if (user_buf && user_len > (u32)bytes_len) {

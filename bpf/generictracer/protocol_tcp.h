@@ -170,7 +170,7 @@ static __always_inline bool send_if_kafka_produce_without_response(tcp_req_t *re
     u32 captured = req->len;
     bpf_clamp_umax(captured, sizeof(req->buf));
     if (req->end_monotime_ns != 0 ||
-        !kafka_is_complete_acks0_produce(req->buf, captured, req->req_len)) {
+        !kafka_is_complete_acks0_produce(req->buf, captured, req->req_len + req->req_cut)) {
         return false;
     }
     bpf_dbg_printk("Kafka produce without response, sending the request");
@@ -253,6 +253,7 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
             __builtin_memset(req, 0, sizeof(*req));
             req->is_server = is_server;
             req->req_len = bytes_len;
+            req->req_cut = args->cut_len;
             bpf_clamp_umax(bytes_len, k_tcp_max_len);
             req->flags = k_event_type_tcp_request;
             req->conn_info = pid_conn->conn;

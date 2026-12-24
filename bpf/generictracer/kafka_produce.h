@@ -148,7 +148,7 @@ static __always_inline int kafka_produce_acks(const unsigned char *buf, u32 capt
 }
 
 // True when the request that starts in buf is one complete Produce request with acks=0:
-// req_len is the number of bytes read for the request so far (not the number captured) and
+// req_len is the number of bytes of the request sent or received so far (not the number captured) and
 // captured is the number of valid bytes in buf. Such a request is final: no response comes.
 static __always_inline bool
 kafka_is_complete_acks0_produce(const unsigned char *buf, u32 captured, u32 req_len) {

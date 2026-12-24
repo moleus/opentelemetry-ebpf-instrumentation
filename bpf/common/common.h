@@ -178,6 +178,9 @@ typedef struct tcp_req {
     // with other instrumented processes
     pid_info_t pid;
     tp_info_t tp;
+    // bytes of the request that were not read, so they are not in req_len
+    u32 req_cut;
+    u8 _pad3[4];
 } tcp_req_t;
 
 typedef struct tcp_large_buffer {
