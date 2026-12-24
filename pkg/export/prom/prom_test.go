@@ -2286,3 +2286,10 @@ func TestSpanMetrics_V2AttributeSelection(t *testing.T) {
 		assert.Regexp(ct, `traces_span_metrics_calls_total\{[^}]*deployment_environment="prod"[^}]*\} 1`, exported)
 	}, timeout, 100*time.Millisecond)
 }
+
+func TestServiceGraphWithoutSpanMetrics(t *testing.T) {
+	mr := metricsReporter{cfg: &PrometheusConfig{}}
+	span := request.Span{Service: svc.Attrs{Features: export.FeatureGraph}, Type: request.EventTypeHTTPClient}
+
+	assert.True(t, mr.otelSpanMetricsObserved(&span))
+}
