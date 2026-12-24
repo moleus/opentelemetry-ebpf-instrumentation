@@ -16,17 +16,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: walks, variants: "p-base,p-bpfm,p-ctx,p-poll", profile: "p-base", offset: "0"}
-          - {name: export, variants: "p-base,p-fam,p-bkt", profile: "p-fam", offset: "0"}
-          - {name: all, variants: "p-base,p-code,p-env,p-new", profile: "p-new", offset: "0"}
-          - {name: metrics-only, variants: "m-base,m-new", profile: "m-new", offset: "0"}
+          - {name: flows, variants: "p-base,p-env,p-new", profile: "p-new", offset: "0", churn: "0", rates: "500,5000"}
+          - {name: noflows, variants: "g-base,g-new", profile: "g-new", offset: "0", churn: "0", rates: "500,5000"}
+          - {name: metrics, variants: "g-m-base,m-new", profile: "", offset: "0", churn: "0", rates: "500,5000"}
+          - {name: maps, variants: "p-base,p-bpfm", profile: "p-base", offset: "0", churn: "60", rates: "500"}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:44718de21
       NEW_TAG: a954e596a
       VARIANTS: ${{ matrix.variants }}
       ROUNDS: "3"
-      RATES: "500,5000"
+      RATES: ${{ matrix.rates }}
+      CHURN: ${{ matrix.churn }}
       DURATION: "60"
       SCRAPE_EVERY: "30"
       CONNS: "64"
@@ -70,11 +71,3 @@ jobs:
         run: |
           kubectl get pods -A -o wide | grep -v kube-system
           kubectl -n obi logs ds/obi --all-pods=true --tail=20 | cut -c1-300 || true
-  unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@a954e596a363f8e59d9e9f6f4b7c32feac139cfc
-    with:
-      ref: a954e596a363f8e59d9e9f6f4b7c32feac139cfc
-    permissions:
-      contents: read
-      checks: write
-      pull-requests: write

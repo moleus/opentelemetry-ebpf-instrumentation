@@ -27,8 +27,11 @@ PROFILE = os.environ.get("PROFILE", "").split(",")
 SCRAPE = os.environ.get("SCRAPE", "1") == "1"
 SCRAPE_EVERY = int(os.environ.get("SCRAPE_EVERY", "15"))
 CONNS = int(os.environ.get("CONNS", "8"))
+# Before the measurements, many short connections fill the connection maps.
+CHURN = int(os.environ.get("CHURN", "0"))
 MB = 1024 * 1024
 SIZES_SEEN = {}
+LAST = {}
 NODES = ["lab-control-plane", "lab-worker", "lab-worker2"]
 
 BASE_CONFIG = {
@@ -215,15 +218,19 @@ PROD = [REBASE, env("GOGC", "100")] + BATCH
 BPFM_OFF = env("OTEL_EBPF_BPF_METRIC_SCRAPE_INTERVAL", "0")
 CTX_OFF = env("OTEL_EBPF_PROCESS_CONTEXT_POLL_INTERVAL", "0")
 POLL30 = env("OTEL_EBPF_DISCOVERY_POLL_INTERVAL", "30s")
-FAMILIES = [features(RED, GRAPH, SIZES), cfg("prometheus_export.instrumentations", ["kafka"])]
+FAMILIES = [features(RED, GRAPH, SIZES, NET), cfg("prometheus_export.instrumentations", ["kafka"])]
 ALL_ENV = PROD + [BPFM_OFF, CTX_OFF, POLL30, one_bucket] + FAMILIES
 NEW = image(os.environ.get("NEW_TAG", "none"))
 METRICS_ONLY = [cfg("ebpf.payload_extraction", DELETE), cfg("ebpf.buffer_sizes", {"kafka": 8192}), NO_EXPORT]
 VARIANTS.update({
     "p-base": PROD, "p-bpfm": PROD + [BPFM_OFF], "p-ctx": PROD + [CTX_OFF], "p-poll": PROD + [POLL30],
     "p-fam": PROD + FAMILIES, "p-bkt": PROD + [one_bucket], "p-env": ALL_ENV, "p-code": PROD + [NEW],
-    "p-new": ALL_ENV + [NEW, features(RED, GRAPH)],
+    "p-new": ALL_ENV + [NEW, features(RED, GRAPH, NET)],
     "m-base": PROD + METRICS_ONLY, "m-new": ALL_ENV + METRICS_ONLY + [NEW, features(RED, GRAPH)],
+    # The same without network flows.
+    "g-base": PROD + [features(RED, GRAPH, SPAN)],
+    "g-new": ALL_ENV + [NEW, features(RED, GRAPH)],
+    "g-m-base": PROD + METRICS_ONLY + [features(RED, GRAPH, SPAN)],
 })
 
 
@@ -283,6 +290,13 @@ def deploy(name):
 
 def frontend_ip():
     return sh("kubectl -n shop get pod -l app=frontend -o jsonpath='{.items[0].status.podIP}'").strip()
+
+
+def churn(ip, seconds):
+    for t in ("api-go", "api-nginx"):
+        q = urllib.parse.urlencode({"url": f"http://{t}.web:8080/", "qps": 1500, "t": f"{seconds}s", "c": 32,
+                                    "H": "Connection: close"})
+        sh(f"docker exec lab-control-plane curl -s -m {seconds + 60} 'http://{ip}:8080/fortio/rest/run?{q}'")
 
 
 def fortio(ip, target, qps, seconds, out):
@@ -348,6 +362,8 @@ def scrape(ips):
                 if port == 9466 and not name.startswith("obi_agent_"):
                     continue
                 series[(node, name, tuple(LABEL.findall(m.group(2) or "")))] = float(m.group(3))
+    LAST.clear()
+    LAST.update(series)
     return series
 
 
@@ -409,6 +425,9 @@ def measure(name, rate, rnd, ips, ip):
         t.join()
     seconds = h1["t"] - h0["t"]
     stop.set()
+    if agent:
+        entries = {k: v for k, v in LAST.items() if k[1] == "obi_bpf_map_entries"}
+        res["map_series"], res["map_entries"] = len(entries), int(sum(entries.values()))
     res["exposition_kib"] = {str(k): v // 1024 for k, v in SIZES_SEEN.items()}
     res["node_cores"] = round((h1["busy"] - h0["busy"]) / seconds, 3)
     res["bpf_mcores"] = round(sum(v - h0["bpf"].get(i, 0) for i, v in h1["bpf"].items()) / seconds / 1e6, 1)
@@ -493,13 +512,13 @@ def med(values, digits=1):
 
 def summary(results):
     print("\n## CPU and memory: median [min..max] over rounds")
-    print("variant rate agent_mcores bpf_mcores machine_cores anon_MiB kernel_MiB current_MiB series")
+    print("variant rate agent_mcores bpf_mcores machine_cores anon_MiB kernel_MiB current_MiB series map_entries map_series")
     for name in NAMES:
         for rate in [0] + RATES:
             rs = [r for r in results if r["variant"] == name and r["rate"] == rate]
             if rs:
                 print(name, rate, *(med([r[k] for r in rs if k in r], 2 if k == "node_cores" else 1)
-                                    for k in ("cpu_m", "bpf_mcores", "node_cores", "anon", "kernel", "current", "series")),
+                                    for k in ("cpu_m", "bpf_mcores", "node_cores", "anon", "kernel", "current", "series", "map_entries", "map_series")),
                       sep=" | ")
     print("\n## Latency, ms: median [min..max] over rounds")
     print("variant rate target p50 p99 p99.9 max qps errors")
@@ -559,6 +578,9 @@ def main():
             threads, _ = load(ip, 2000, 30)
             for t in threads:
                 t.join()
+            if CHURN:
+                churn(ip, CHURN)
+                time.sleep(10)
             for rate in [0] + RATES:
                 results.append(measure(name, rate, rnd, ips, ip))
             if rnd == 0 and name != "none":
