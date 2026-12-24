@@ -428,6 +428,15 @@ func readString(r *largebuf.LargeBufferReader, header KafkaRequestHeader, nullab
 	return string(b), nil
 }
 
+// maxTopicNameLen is the longest topic name a Kafka broker accepts.
+const maxTopicNameLen = 249
+
+// ValidTopicName reports whether name can be a Kafka topic name. A name that cannot is
+// parsed or captured wrong and must not become a metric label.
+func ValidTopicName(name string) bool {
+	return name != "" && len(name) <= maxTopicNameLen && validateKafkaString([]byte(name), len(name))
+}
+
 func validateKafkaString(pkt []byte, size int) bool {
 	for j := range size {
 		ch := pkt[j]

@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/obi/pkg/appolly/app"
 	"go.opentelemetry.io/obi/pkg/appolly/app/request"
 	"go.opentelemetry.io/obi/pkg/ebpf/ringbuf"
+	"go.opentelemetry.io/obi/pkg/internal/ebpf/kafkaparser"
 	"go.opentelemetry.io/obi/pkg/internal/largebuf"
 )
 
@@ -86,12 +87,16 @@ func ReadGoKafkaGoRequestIntoSpan(record *ringbuf.Record) (request.Span, bool, e
 	}
 
 	op := kafkaGoOperation(event.Op)
+	topic := cstr(event.Topic[:])
+	if !kafkaparser.ValidTopicName(topic) {
+		topic = unknownTopicName
+	}
 
 	return request.Span{
 		Type:          request.EventTypeKafkaClient,
 		Method:        op.String(),
 		Statement:     "github.com/segmentio/kafka-go",
-		Path:          cstr(event.Topic[:]),
+		Path:          topic,
 		Peer:          peer,
 		PeerPort:      int(event.Conn.S_port),
 		Host:          hostname,

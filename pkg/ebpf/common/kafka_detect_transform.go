@@ -160,14 +160,16 @@ func processGroupRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToNam
 // resolveTopicName returns the topic name, resolving a KIP-516 UUID through the cache
 // filled from Metadata responses; "" when the UUID is not known yet.
 func resolveTopicName(name string, uuid *kafkaparser.UUID, kafkaTopicUUIDToName *simplelru.LRU[kafkaparser.UUID, string]) string {
-	if uuid == nil {
-		return name
+	if uuid != nil {
+		name = ""
+		if kafkaTopicUUIDToName != nil {
+			name, _ = kafkaTopicUUIDToName.Get(*uuid)
+		}
 	}
-	if kafkaTopicUUIDToName == nil {
+	if !kafkaparser.ValidTopicName(name) {
 		return ""
 	}
-	resolved, _ := kafkaTopicUUIDToName.Get(*uuid)
-	return resolved
+	return name
 }
 
 func processProduceRequest(hdr kafkaparser.KafkaRequestHeader, kafkaTopicUUIDToName *simplelru.LRU[kafkaparser.UUID, string]) ([]*KafkaInfo, bool, error) {
