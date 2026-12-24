@@ -50,7 +50,7 @@ def main():
         for case in cases:
             # A fresh agent for each case: full maps of one case must not hide in the next one.
             run.deploy(name)
-            time.sleep(10)
+            time.sleep(45)  # long enough to attach to every process on the client node
             before = run.scrape(ips)
             out = {}
             threads = [run.threading.Thread(target=fortio, args=(ip, t, case, out)) for t in ("api-go", "api-nginx")]

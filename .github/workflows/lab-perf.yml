@@ -16,11 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: steps-a, script: run.py, variants: "base,img-base,s1-gogc,s2-maxprocs,s3-batch,s4-cache,s5-pgo,s6-no-enrich,s7-http0,s8-no-export,full-spans,config-lossless,config-full", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "base,s8-no-export", offset: "0", cases: ""}
-          - {name: steps-b, script: run.py, variants: "base,img-base,s1-gogc,s2-maxprocs,s3-batch,s4-cache,s5-pgo,s6-no-enrich,s7-http0,s8-no-export,full-spans,config-lossless,config-full", rounds: "2", rates: "500,2000,5000", duration: "30", profile: "", offset: "3", cases: ""}
-          - {name: conns, script: conns.py, variants: "img-base,s5-pgo,s8-no-export,full-nobatch", rounds: "2", rates: "500", duration: "30", profile: "", offset: "0", cases: "c1000,c4000,c10000,inflight3000,inflight10000,churn-fast"}
-          - {name: names, script: names.py, variants: "s8-no-export,full-inst-all", rounds: "1", rates: "500", duration: "30", profile: "", offset: "0", cases: ""}
-          - {name: startup, script: startup.py, variants: "base,s5-pgo,s8-no-export", rounds: "5", rates: "500", duration: "30", profile: "", offset: "0", cases: ""}
+          - {name: conns-settled, script: conns.py, variants: "img-base,s8-no-export,full-nobatch", rounds: "5", rates: "500", duration: "30", profile: "", offset: "0", cases: "c1000,c10000"}
     name: ${{ matrix.name }}
     env:
       IMAGE: ghcr.io/moleus/obi-agent:3304c99d4
