@@ -16,11 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - {name: java-refresh, tls: "0", clients: "java", writers: "", extra: "--consumer-property metadata.max.age.ms=20000"}
-          - {name: java-late-subscribe, tls: "1", clients: "java", writers: "", extra: "--consumer-property metadata.max.age.ms=20000"}
-          - {name: rdnew-symbols, tls: "1", clients: "rdnew", writers: ""}
-          - {name: mix-tls, tls: "1", clients: "rdold rdnew java sarama kafkago franz", writers: "sarama-w0 kafkago-w0 sarama-w1 kafkago-w1"}
-          - {name: sarama-idle-plain, tls: "0", clients: "sarama kafkago", writers: ""}
+          - {name: replicas, tls: "1", clients: " ", writers: "sarama-w0 kafkago-w0 sarama-w1", log: debug}
+          - {name: one-process, tls: "1", clients: " ", writers: "sarama-w0", log: debug}
     env:
       KAFKA: 4.3.0
       RATE: 2
@@ -33,6 +30,7 @@ jobs:
       SIZE: ${{ matrix.case.size || 1 }}
       WINDOW: 60
       DEBUG: "1"
+      LOG_LEVEL: ${{ matrix.case.log }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

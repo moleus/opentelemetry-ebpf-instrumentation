@@ -33,7 +33,7 @@ sed -e "s#__IMAGE__#${IMAGE}#" -e "s#__RATIO__#0#" -e "s#__FEATURES__#applicatio
   -e "s#^      port: 9465#      port: 9465\n      ttl: 1h#" -e "s#,obi,legacy}#,obi,local-path-storage}#" \
   lab/graph/obi.yaml | sed '/^    otel_traces_export:/,/^      instrumentations: \[http, kafka\]/d' > /tmp/obi.yaml
 if [ -n "${DEBUG:-}" ]; then
-  sed -i -e 's#^    log_level: info#    log_level: info\n    trace_printer: text#' -e 's#^    ebpf:#    ebpf:\n      bpf_debug: true#' /tmp/obi.yaml
+  sed -i -e 's#^    log_level: info#    log_level: ${LOG_LEVEL:-info}\n    trace_printer: text#' -e 's#^    ebpf:#    ebpf:\n      bpf_debug: true#' /tmp/obi.yaml
 fi
 kubectl apply -f /tmp/obi.yaml
 kubectl -n obi rollout status ds/obi --timeout=300s
@@ -59,6 +59,12 @@ if [ -n "${DEBUG:-}" ]; then
       echo "== $t"
       readelf -W "$t" /tmp/librdkafka.so | grep -E "Symbol table| (SSL_read|SSL_write|SSL_read_ex|SSL_write_ex|BIO_write|SSL_free|rd_kafka_new)(@|$)" || true
     done > "$OUT/symbols.txt" 2>&1
+  fi
+  # One line per attached uprobe: the same file and offset twice means duplicate events.
+  sudo "$(command -v bpftool || find /usr/lib/linux-tools* -name bpftool | head -1)" perf list > "$OUT/perf-links.txt" 2>&1 || true
+  sudo "$(command -v bpftool || find /usr/lib/linux-tools* -name bpftool | head -1)" link list > "$OUT/links.txt" 2>&1 || true
+  if [ "${LOG_LEVEL:-info}" = debug ]; then
+    kubectl -n obi logs ds/obi --all-pods=true --prefix | grep -iE "uprobe target|executable identity|already instrumented|instrumenting process|uprobe_register|reusing" > "$OUT/attach.txt" || true
   fi
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   sudo timeout 20 cat /sys/kernel/tracing/trace_pipe > "$OUT/bpf.txt" || true
