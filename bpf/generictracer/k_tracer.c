@@ -529,10 +529,10 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
         if (size > 0) {
             if (!ssl) {
+                // the bytes of the send; fewer may be read into the buffer
+                size_t avail = size;
                 unsigned char *buf = iovec_memory();
                 if (buf) {
-                    const size_t avail = size;
-
                     size = read_msghdr_buf(msg, buf, size);
 
                     // A memory BIO stack reaches the socket from the event
@@ -584,6 +584,7 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
                                                           (size_t)k_kprobes_http2_buf_size)
                                                     : m_buf->real_size;
                                 m_buf->pos = size;
+                                avail = size;
                                 bpf_dbg_printk("msg_buffer: size=%d, buf=[%s]", size, buf);
                             } else {
                                 size = 0;
@@ -625,8 +626,16 @@ int BPF_KPROBE_GUARDED(obi_kprobe_tcp_sendmsg, struct sock *sk, struct msghdr *m
 
                         bpf_map_delete_elem(&msg_buffers, &e_key);
                         // Logically last for !ssl.
-                        handle_buf_with_connection(
-                            ctx, &s_args.p_conn, buf, size, NO_SSL, TCP_SEND, orig_dport, sk);
+                        handle_user_buf_with_connection(ctx,
+                                                        &s_args.p_conn,
+                                                        buf,
+                                                        size,
+                                                        NULL,
+                                                        avail,
+                                                        NO_SSL,
+                                                        TCP_SEND,
+                                                        orig_dport,
+                                                        sk);
                     }
                 }
                 bpf_map_delete_elem(&msg_buffers, &e_key);
