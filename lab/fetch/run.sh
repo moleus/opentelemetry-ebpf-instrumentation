@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # One scenario: cluster, brokers, clients, agent, then two windows of measurement.
 # Environment: KAFKA RATE PARTITIONS TLS IMAGE CLIENTS; optional WRITERS SIZE WINDOW LDFLAGS DEBUG OUT.
-set -euo pipefail
+set -Eeuo pipefail
 export WRITERS="${WRITERS:-}" WINDOW="${WINDOW:-120}" SIZE="${SIZE:-1}"
 OUT="${OUT:-/tmp/out}"
 mkdir -p "$OUT"
 
+trap 'kubectl -n obi get pods 2>/dev/null; kubectl -n obi logs ds/obi --tail=40 2>/dev/null | cut -c1-600' ERR
 deployments() { kubectl get deploy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | grep -E '^(billing|shop)/'; }
 ready() { for d in $(deployments); do kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s; done; }
 topics() {
