@@ -12,17 +12,30 @@ TLS = {"security.protocol": "ssl", "enable.ssl.certificate.verification": False}
 if sys.argv[1] == "consume":
     BROKER = os.environ.get("BROKER", BROKER)
     c = Consumer({**TLS, "bootstrap.servers": BROKER, "group.id": "group-rdnew", "client.id": "rdnew"})
-    c.subscribe([sys.argv[2]])
+    c.subscribe(sys.argv[2:])
     while True:
         c.poll(1.0)
 
 if sys.argv[1] == "write":
     name, acks, size = sys.argv[2], sys.argv[3], int(sys.argv[4])
-    p = Producer({**TLS, "bootstrap.servers": os.environ.get("BROKER", BROKER), "client.id": name, "acks": int(acks),
-                  "linger.ms": 0})
+    conf = {**TLS, "bootstrap.servers": os.environ.get("BROKER", BROKER), "client.id": name, "linger.ms": 0}
+    # acks "tx" is a transactional producer, "z" a compressing one.
+    if acks == "tx":
+        conf["transactional.id"] = name
+    elif acks == "z":
+        conf["compression.type"] = "lz4"
+    else:
+        conf["acks"] = int(acks)
+    p = Producer(conf)
+    if acks == "tx":
+        p.init_transactions()
     while True:
+        if acks == "tx":
+            p.begin_transaction()
         p.produce("orders-" + name, b"x" * size)
         p.poll(0)
+        if acks == "tx":
+            p.commit_transaction()
         time.sleep(0.1)
 
 rate, topics = float(sys.argv[2]), sys.argv[3:]

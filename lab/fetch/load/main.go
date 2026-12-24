@@ -71,6 +71,10 @@ func main() {
 	lib, topic := os.Args[1], os.Args[2]
 	// The topic as a program gets it from a comma-separated list: a Go string that other bytes follow.
 	topic = strings.Split(topic+",next-item-of-the-list-"+strings.Repeat("z", 64), ",")[0]
+	topics := []string{topic}
+	if len(os.Args) > 3 && !strings.Contains(lib, "-w") {
+		topics = append(topics, os.Args[3])
+	}
 	group, ctx := "group-"+lib, context.Background()
 	var tlsConfig *tls.Config
 	if os.Getenv("TLS") != "" {
@@ -96,20 +100,24 @@ func main() {
 			log.Fatal(err)
 		}
 		for {
-			if err := g.Consume(ctx, []string{topic}, handler{}); err != nil {
+			if err := g.Consume(ctx, topics, handler{}); err != nil {
 				log.Fatal(err)
 			}
 		}
 	case "kafkago":
-		r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic,
-			Dialer: &kafka.Dialer{ClientID: lib, TLS: tlsConfig}})
+		conf := kafka.ReaderConfig{Brokers: []string{broker}, GroupID: group, Topic: topic,
+			Dialer: &kafka.Dialer{ClientID: lib, TLS: tlsConfig}}
+		if len(topics) > 1 {
+			conf.Topic, conf.GroupTopics = "", topics
+		}
+		r := kafka.NewReader(conf)
 		for {
 			if _, err := r.ReadMessage(ctx); err != nil {
 				log.Fatal(err)
 			}
 		}
 	case "franz":
-		opts := []kgo.Opt{kgo.SeedBrokers(broker), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topic), kgo.ClientID(lib)}
+		opts := []kgo.Opt{kgo.SeedBrokers(broker), kgo.ConsumerGroup(group), kgo.ConsumeTopics(topics...), kgo.ClientID(lib)}
 		if tlsConfig != nil {
 			opts = append(opts, kgo.DialTLSConfig(tlsConfig))
 		}

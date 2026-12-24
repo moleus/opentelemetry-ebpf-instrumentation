@@ -9,6 +9,8 @@ CLIENTS = os.environ["CLIENTS"].split()
 # Producers are named <library>-w<acks>: acks 0 gets no response, acks 1 does.
 WRITERS = os.environ.get("WRITERS", "").split()
 SIZE = os.environ.get("SIZE", "1")
+# MULTI: every consumer reads two topics.
+MULTI = bool(os.environ.get("MULTI"))
 TLS = os.environ.get("TLS") == "1"
 BOOT = "kafka-0.kafka.kafka.svc.cluster.local:" + ("9094" if TLS else "9092")
 
@@ -48,14 +50,14 @@ def plain_consumer(c):
     topic = "orders-" + c
     if c == "rdold":
         return deploy("billing", c, "edenhill/kcat:1.7.1",
-                      ["sh", "-c", f"exec kcat -q -b {BOOT} {KCAT} -X client.id={c} -G group-{c} {topic} >/dev/null"])
+                      ["sh", "-c", f"exec kcat -q -b {BOOT} {KCAT} -X client.id={c} -G group-{c} {topic} {topic + '-2' if MULTI else ''} >/dev/null"])
     if c == "rdnew":
-        return deploy("billing", c, "lab.local/load:1", ["python", "/app.py", "consume", topic])
+        return deploy("billing", c, "lab.local/load:1", ["python", "/app.py", "consume", topic] + ([topic + "-2"] if MULTI else []))
     if c == "java":
         return deploy("billing", c, KAFKA, ["sh", "-c",
                       f"exec /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server {BOOT} --topic {topic} "
                       f"--group group-{c} --consumer-property client.id={c} {JAVA} {os.environ.get('JAVA_EXTRA', '')} >/dev/null"])
-    return deploy("billing", c, "lab.local/load:1", ["/load", c, topic])
+    return deploy("billing", c, "lab.local/load:1", ["/load", c, topic] + ([topic + "-2"] if MULTI else []))
 
 
 env = {
@@ -98,7 +100,7 @@ if TLS:
     pod["volumes"] = [{"name": "certs", "secret": {"secretName": "kafka-tls"}}]
 if CLIENTS:
     items.append(deploy("shop", "writer", "lab.local/load:1",
-                        ["python", "/app.py", "produce", RATE] + ["orders-" + c for c in CLIENTS]))
+                        ["python", "/app.py", "produce", RATE] + ["orders-" + c + s for c in CLIENTS for s in (("", "-2") if MULTI else ("",))]))
 items += [consumer(c) for c in CLIENTS]
 
 

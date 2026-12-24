@@ -13,6 +13,7 @@ import urllib.request
 WINDOW = int(os.environ.get("WINDOW", "120"))
 CLIENTS = os.environ["CLIENTS"].split()
 WRITERS = os.environ.get("WRITERS", "").split()
+SUFFIXES = ["", "-2"] if os.environ.get("MULTI") else [""]
 BROKERS = ["kafka-0", "kafka-1", "kafka-2"]
 
 
@@ -77,14 +78,15 @@ def main(name):
                     produced[client] += 1
                 if head.get("requestApiKeyName") != "FETCH" or client not in CLIENTS:
                     continue
-                topic = "orders-" + client
-                is_topic = lambda t: t.get("topic") == topic or ids.get(t.get("topicId")) == topic
-                w = wire[client]
-                w[0] += 1
-                w[1] += any(is_topic(t) for t in j["request"].get("topics", []))
-                w[2] += any(part.get("recordsSizeInBytes", 0) > 0
-                            for t in j.get("response", {}).get("responses", []) if is_topic(t)
-                            for part in t.get("partitions", []))
+                for suffix in SUFFIXES:
+                    topic = "orders-" + client + suffix
+                    is_topic = lambda t: t.get("topic") == topic or ids.get(t.get("topicId")) == topic
+                    w = wire[client + suffix]
+                    w[0] += 1
+                    w[1] += any(is_topic(t) for t in j["request"].get("topics", []))
+                    w[2] += any(part.get("recordsSizeInBytes", 0) > 0
+                                for t in j.get("response", {}).get("responses", []) if is_topic(t)
+                                for part in t.get("partitions", []))
                 versions[client].add(head["requestApiVersion"])
 
     delta = {k: m1[k] - m0[k] for k in m1}
@@ -94,10 +96,10 @@ def main(name):
     print(f"\n### window {name}, {WINDOW} s, {t0} .. {t1}")
     print("| client | Fetch ver | records written | Fetch requests | with the topic | with records | agent, client side | agent, broker side |")
     print("|---|---|---|---|---|---|---|---|")
-    for c in CLIENTS:
-        topic = "orders-" + c
-        w = wire[c]
-        print(f"| {c} | {sorted(versions[c])} | {o1[topic] - o0[topic]} | {w[0]} | {w[1]} | {w[2]} "
+    for c, suffix in [(c, s) for c in CLIENTS for s in SUFFIXES]:
+        topic = "orders-" + c + suffix
+        w = wire[c + suffix]
+        print(f"| {c}{suffix} | {sorted(versions[c])} | {o1[topic] - o0[topic]} | {w[0]} | {w[1]} | {w[2]} "
               f"| {total[('process', c, topic)]:.0f} | {total[('process', 'kafka', topic)]:.0f} |")
     print("\n| producer | Produce requests | agent, client side | agent, broker side |\n|---|---|---|---|")
     for c in WRITERS:

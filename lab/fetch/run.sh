@@ -8,7 +8,10 @@ mkdir -p "$OUT"
 
 deployments() { kubectl get deploy -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' | grep -E '^(billing|shop)/'; }
 ready() { for d in $(deployments); do kubectl -n "${d%/*}" rollout status "deploy/${d#*/}" --timeout=240s; done; }
-topics() { for c in $CLIENTS $WRITERS; do echo "orders-$c"; done; }
+topics() {
+  for c in $CLIENTS $WRITERS; do echo "orders-$c"; done
+  if [ -n "${MULTI:-}" ]; then for c in $CLIENTS; do echo "orders-$c-2"; done; fi
+}
 
 kind create cluster --config lab/fetch/kind.yaml --wait 120s
 docker build -q --build-arg LDFLAGS="${LDFLAGS:-}" -t lab.local/load:1 lab/fetch/load

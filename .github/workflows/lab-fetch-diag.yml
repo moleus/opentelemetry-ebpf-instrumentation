@@ -1,4 +1,4 @@
-# Lab: the agent's events and the eBPF log for one Kafka client at a time.
+# Lab: two topics in one Fetch, transactional and compressing producers.
 name: lab-fetch-diag
 on:
   push:
@@ -15,22 +15,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case:
-          - {name: replicas, tls: "1", clients: " ", writers: "sarama-w0 kafkago-w0 sarama-w1", log: debug}
-          - {name: one-process, tls: "1", clients: " ", writers: "sarama-w0", log: debug}
+        tls: ["0", "1"]
+        image: ["452ae74c5", "9de39a834"]
     env:
       KAFKA: 4.3.0
-      RATE: 2
+      RATE: 10
       PARTITIONS: 6
-      TLS: ${{ matrix.case.tls }}
-      IMAGE: ghcr.io/moleus/obi-agent:452ae74c5
-      JAVA_EXTRA: ${{ matrix.case.extra }}
-      CLIENTS: ${{ matrix.case.clients }}
-      WRITERS: ${{ matrix.case.writers }}
-      SIZE: ${{ matrix.case.size || 1 }}
-      WINDOW: 60
-      DEBUG: "1"
-      LOG_LEVEL: ${{ matrix.case.log }}
+      TLS: ${{ matrix.tls }}
+      IMAGE: ghcr.io/moleus/obi-agent:${{ matrix.image }}
+      CLIENTS: rdold sarama kafkago franz
+      WRITERS: rd-wtx rd-wz
+      MULTI: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +35,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: ${{ matrix.case.name }}
+          name: multi-tls${{ matrix.tls }}-${{ matrix.image }}
           path: /tmp/out
           if-no-files-found: ignore

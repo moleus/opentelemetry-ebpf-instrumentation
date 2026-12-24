@@ -10,9 +10,18 @@ permissions:
 
 jobs:
   bpf-unit:
-    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@452ae74c502eb00f3486f393c60eb8604f43bd64
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/bpf_unit_tests.yml@9de39a834de507e257be3fd4df94385612dd0775
     with:
-      ref: 452ae74c502eb00f3486f393c60eb8604f43bd64
+      ref: 9de39a834de507e257be3fd4df94385612dd0775
+
+  unit:
+    uses: moleus/opentelemetry-ebpf-instrumentation/.github/workflows/unit_tests.yml@9de39a834de507e257be3fd4df94385612dd0775
+    with:
+      ref: 9de39a834de507e257be3fd4df94385612dd0775
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
 
   run:
     runs-on: ${{ matrix.case.runner || 'ubuntu-latest' }}
@@ -21,17 +30,12 @@ jobs:
       fail-fast: false
       matrix:
         case:
-          - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w"}
-          - {name: stripped-plain, tls: "0", rate: 2, ldflags: "-s -w"}
-          - {name: tls-idle, tls: "1", rate: 2}
-          - {name: plain-idle, tls: "0", rate: 2}
-          - {name: load-6p-tls, tls: "1", rate: 2000, window: 60}
-          - {name: load-24p-tls, tls: "1", rate: 2000, window: 60, partitions: 24}
-          - {name: arm64-stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", runner: ubuntu-24.04-arm, clients: "sarama kafkago franz"}
-          - {name: acks0-big, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 rd-w1", size: 20000}
-          - {name: acks0-big-tls, tls: "1", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0 sarama-w1", size: 20000}
-          - {name: acks0-huge, tls: "0", rate: 1, clients: " ", writers: "rd-w0 sarama-w0 kafkago-w0", size: 300000}
-        image: ["1483f9f2b", "452ae74c5"]
+          - {name: topic-plain, tls: "0", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
+          - {name: topic-tls, tls: "1", rate: 2, clients: "rdold sarama kafkago franz", writers: "kafkago-w0 kafkago-w1"}
+          - {name: rdnew-tls, tls: "1", rate: 2, clients: "rdnew rdold", writers: "rd-w1 sarama-w1"}
+          - {name: rdnew-plain, tls: "0", rate: 2, clients: "rdnew rdold", writers: "rd-w1"}
+          - {name: stripped-tls, tls: "1", rate: 50, ldflags: "-s -w", clients: "sarama kafkago", writers: "sarama-w1 kafkago-w1"}
+        image: ["452ae74c5", "9de39a834"]
     env:
       KAFKA: 4.3.0
       RATE: ${{ matrix.case.rate }}
