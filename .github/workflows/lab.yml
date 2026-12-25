@@ -1,0 +1,14 @@
+name: collector mask lab
+on: {push: {branches: [lab-collector-mask]}}
+permissions: {contents: read}
+jobs:
+  mask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -m 777 out
+          docker run -d --name c -p 4318:4318 -v $PWD/lab/collector.yaml:/etc/otelcol-contrib/config.yaml:ro -v $PWD/out:/out otel/opentelemetry-collector-contrib:0.163.2
+          python3 lab/check.py out/spans.json || { docker logs c | tail -40; exit 1; }
+          docker logs c 2>&1 | grep -i -E 'warn|error' || echo "no warnings"
