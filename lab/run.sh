@@ -10,7 +10,7 @@ up(){ docker network create py >/dev/null; docker volume create pyshared >/dev/n
 ip(){ docker inspect -f '{{.NetworkSettings.Networks.py.IPAddress}}' "$1"; }
 wait_ready(){ for i in $(seq 120); do curl -fsS -m 2 "http://$(ip $1):4040/ready" >/dev/null 2>&1 && return 0; sleep 1; done; echo "NOT READY $1"; docker logs --tail 20 "$1"; return 1; }
 backends(){ # name-prefix alias address count mem gomem image extra
-  for i in $(seq 0 $(($4-1))); do docker run -d --restart always --name $1$i --network py --network-alias $2 --cpus $CPUS -m ${5}m --memory-swap ${5}m -e GOMAXPROCS=2 -e GOMEMLIMIT=${6}MiB -v pyshared:/shared $7 -target=query-backend $A -query-backend.address=dns:///$3:9095 $8 >/dev/null; done; }
+  for i in $(seq 0 $(($4-1))); do docker run -d --restart always --name $1$i --network py --network-alias $2 --cpus $CPUS -m ${5}m --memory-swap ${5}m -e GOMAXPROCS=${GMP:-2} -e GOMEMLIMIT=${6}MiB -v pyshared:/shared $7 -target=query-backend $A -query-backend.address=dns:///$3:9095 $8 >/dev/null; done; }
 sample(){ # one line per second: total cpu cores, inflight per backend, peak MiB
   prev=0; tp=$(date +%s%N); while :; do
     tot=0; inf=""; mem=""; for n in $(docker ps --filter name=qb --filter name=mg --format '{{.Names}}' | sort); do

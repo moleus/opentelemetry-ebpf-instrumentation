@@ -8,18 +8,15 @@ jobs:
       fail-fast: false
       matrix:
         size:
-          - {id: big, QB: 4, MEM: 2048, GOMEM: 1290, CPUS: 2}
-          - {id: small, QB: 2, MEM: 1024, GOMEM: 922, CPUS: 2}
-          - {id: small-gc, QB: 2, MEM: 1024, GOMEM: 645, CPUS: 2}
-        data: [{id: heavy, samples: 6000, minutes: 5}, {id: many-blocks, samples: 1500, minutes: 9}]
-    env: {QB: "${{matrix.size.QB}}", MEM: "${{matrix.size.MEM}}", GOMEM: "${{matrix.size.GOMEM}}", CPUS: "${{matrix.size.CPUS}}"}
+          - {id: big, QB: 4, MEM: 2048, GOMEM: 1290, CPUS: 2, GMP: 2}
+          - {id: small, QB: 2, MEM: 1024, GOMEM: 645, CPUS: 2, GMP: 1}
+        data: [{id: b1300, samples: 1500, minutes: 9}, {id: b2300, samples: 800, minutes: 16}]
+    env: {QB: "${{matrix.size.QB}}", MEM: "${{matrix.size.MEM}}", GOMEM: "${{matrix.size.GOMEM}}", CPUS: "${{matrix.size.CPUS}}", GMP: "${{matrix.size.GMP}}", MERGE: 2, ALONE: "1 2 3", PARS: "20 60 150"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version: "1.25", cache: false}
       - run: cd lab/gen && CGO_ENABLED=0 go build -o gen . && chmod +x ../run.sh && ../run.sh up
       - run: date +%s > lab/t0; lab/run.sh load ${{matrix.data.minutes}} 12 ${{matrix.data.samples}}; date +%s > lab/t1
-      - run: for s in 4 8 16 4 8 16; do lab/run.sh case streams$s $s grafana/pyroscope:2.1.0; done
-        if: always()
-      - run: for s in 2 4 2 4; do MERGE=2 lab/run.sh case merge-pool-streams$s $s grafana/pyroscope:2.1.0; done
+      - run: for s in 2 3 2; do lab/run.sh case merge-pool-streams$s $s grafana/pyroscope:2.1.0; done
         if: always()
