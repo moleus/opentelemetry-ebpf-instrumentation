@@ -840,14 +840,14 @@ func cycle(v variant, c, prefill int) {
 			dumps = make(chan []dump, 1)
 			go func() { dumps <- threadDumps(e, sw, fmt.Sprintf("%s/stack-%d-%s.txt", outDir, c, v.name), done) }()
 		}
-		minEnd, maxEnd := sw+v.spread+float64(envInt("OBSERVE", 60)), sw+v.spread+480
+		minEnd, maxEnd := sw+v.spread+float64(envInt("OBSERVE", 60)), sw+v.spread+720
 		sleepUntil(e, minEnd)
 		for e.now() < maxEnd && e.window(e.now()-4, e.now()).MaxBacklog > int64(3*rate) {
 			time.Sleep(2 * time.Second)
 		}
 		end := e.now()
 		close(done)
-		res.First = e.window(sw, sw+120)
+		res.First = e.window(sw, min(sw+120, end))
 		res.During = e.window(sw, end)
 		res.Observed = end - sw
 		res.Recovered = e.window(end-4, end).MaxBacklog <= int64(3*rate)
@@ -996,7 +996,7 @@ func summary(prefill int) {
 	b.WriteString("|" + strings.Repeat("---|", 22) + "\n")
 	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var r result
-		if json.Unmarshal([]byte(l), &r) != nil {
+		if json.Unmarshal([]byte(l), &r) != nil || r.Variant == "warm" {
 			continue
 		}
 		pre := []string{"", "", ""}
