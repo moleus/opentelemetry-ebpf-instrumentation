@@ -30,8 +30,12 @@ case) name=$2 S=$3 I=$4; X=""; [ $S != default ] && X="-server.grpc-max-concurre
   G="docker run --rm --network py -v $PWD/gen/gen:/g:ro alpine:3.20 /g"
   now=$(date +%s); F=$(cat t0); T=$(cat t1)
   echo "=== $name streams=$S backends=${QB}x${MEM}MiB merge=${MERGE:-0} image=$I extra=${EXTRA:-}"
-  $G query http://fe:4040 1 2 60 '{service_name="service-a"}' $F $T | sed 's/^/  warm-up, one heavy query: /'
-  for par in ${PARS:-3 8 20}; do
+  $G query http://fe:4040 1 1 60 '{service_name="service-a"}' $((T-20)) $T >/dev/null
+  for par in ${ALONE:-1 3}; do # heavy queries alone: a pod that waits for nothing but streams burns no CPU
+    sample > s.txt & SP=$!; $G query http://fe:4040 $par 4 60 '{service_name="service-a"}' $F $T > heavy.txt; kill $SP 2>/dev/null; wait $SP 2>/dev/null
+    echo "  ALONE $par: $(grep -o 'p50=.*' heavy.txt | sed -E 's/"code".*//' | cut -c1-90) $(grep -o '200:[0-9]*' heavy.txt) $(awk '{c=$2+0; split($0,p,"|"); n=split(p[2],f," "); s=0; for(i=1;i<=n;i++)s+=f[i]; if(s>0){b++; if(c<400)idle++} k=split(p[3],g," "); for(i=1;i<=k;i++){split(g[i],h,"="); if(h[2]>pm)pm=h[2]}} END{printf "busy_samples=%d idle_while_inflight(cpu<0.4)=%d max_mem=%dMiB",b,idle,pm}' s.txt)"
+  done
+  for par in ${PARS:-20}; do
     before=$(docker inspect -f '{{.RestartCount}}' $(docker ps -aq --filter name=qb --filter name=mg --filter name=fe) | paste -sd+ | bc)
     sample > s.txt & SP=$!
     $G query http://fe:4040 $par 3 60 '{service_name="service-a"}' $F $T > heavy.txt & H=$!

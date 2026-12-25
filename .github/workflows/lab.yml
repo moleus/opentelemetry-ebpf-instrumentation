@@ -10,21 +10,16 @@ jobs:
         size:
           - {id: big, QB: 4, MEM: 2048, GOMEM: 1290, CPUS: 2}
           - {id: small, QB: 2, MEM: 1024, GOMEM: 922, CPUS: 2}
+          - {id: small-gc, QB: 2, MEM: 1024, GOMEM: 645, CPUS: 2}
+        data: [{id: heavy, samples: 6000, minutes: 5}, {id: many-blocks, samples: 1500, minutes: 9}]
     env: {QB: "${{matrix.size.QB}}", MEM: "${{matrix.size.MEM}}", GOMEM: "${{matrix.size.GOMEM}}", CPUS: "${{matrix.size.CPUS}}"}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version: "1.25", cache: false}
-      - run: cd lab/gen && CGO_ENABLED=0 go build -o gen . && chmod +x ../run.sh
-      - run: nproc; free -m; lab/run.sh up
-      - run: date +%s > lab/t0; lab/run.sh load 5 12 6000; date +%s > lab/t1
-      - run: lab/run.sh case current default grafana/pyroscope:2.1.0
+      - run: cd lab/gen && CGO_ENABLED=0 go build -o gen . && chmod +x ../run.sh && ../run.sh up
+      - run: date +%s > lab/t0; lab/run.sh load ${{matrix.data.minutes}} 12 ${{matrix.data.samples}}; date +%s > lab/t1
+      - run: for s in 4 8 16 4 8 16; do lab/run.sh case streams$s $s grafana/pyroscope:2.1.0; done
         if: always()
-      - run: lab/run.sh case streams4 4 grafana/pyroscope:2.1.0
-        if: always()
-      - run: lab/run.sh case streams8 8 grafana/pyroscope:2.1.0
-        if: always()
-      - run: MERGE=2 lab/run.sh case merge-pool-streams4 4 grafana/pyroscope:2.1.0
-        if: always()
-      - run: MERGE=2 lab/run.sh case merge-pool-streams2 2 grafana/pyroscope:2.1.0
+      - run: for s in 2 4 2 4; do MERGE=2 lab/run.sh case merge-pool-streams$s $s grafana/pyroscope:2.1.0; done
         if: always()
