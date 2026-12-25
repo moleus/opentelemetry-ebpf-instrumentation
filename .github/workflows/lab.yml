@@ -1,0 +1,31 @@
+name: lab
+on: {push: {branches: [lab-log-rollover]}}
+jobs:
+  stand:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {rep: smoke, variants: "A,C,F"}
+    env:
+      VARIANTS: "${{matrix.variants}}"
+      PREFILL: "600"
+      PREFILL_MINUTES: "4"
+      MAX_MINUTES: "11"
+      OBSERVE: "45"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: "1.25", cache: false}
+      - run: cd lab/gen && go vet . && go build -o gen .
+      - run: nproc; free -m; df -h /; lab/run.sh
+      - run: OUT=$PWD/out lab/gen/gen
+      - run: cat out/summary.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+      - run: docker logs os1 2>&1 | grep -E 'WARN|ERROR' | tail -40; docker ps -a; free -m; df -h /
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "out-${{matrix.rep}}", path: out}
