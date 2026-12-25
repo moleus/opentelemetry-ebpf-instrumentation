@@ -32,7 +32,7 @@ var (
 	nodes    = []string{"http://127.0.0.1:9201", "http://127.0.0.1:9202", "http://127.0.0.1:9203"}
 	nodeSeq  atomic.Int64
 	hc       = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{MaxIdleConnsPerHost: 512}}
-	rate     = envInt("RATE", 4000)
+	rate     = envInt("RATE", 2500)
 	batch    = envInt("BATCH", 500)
 	outDir   = envStr("OUT", "out")
 	appSpec  [nApps][]int
@@ -262,18 +262,20 @@ type variant struct {
 	settings  map[string]any
 	paced     bool
 	dumps     bool
+	noSwitch  bool
 }
 
 var variants = map[string]variant{
 	"A":      {name: "A", dumps: true},
-	"B":      {name: "B", precreate: "empty"},
+	"B":      {name: "B", precreate: "empty", dumps: true},
 	"C":      {name: "C", precreate: "mapping"},
-	"D":      {name: "D", spread: 180},
+	"D":      {name: "D", spread: 600},
 	"E":      {name: "E", shared: true},
 	"F":      {name: "F", perIndex: true},
 	"F256":   {name: "F256", perIndex: true, inflight: 256},
 	"G":      {name: "G", dumps: true, settings: map[string]any{"indices.mapping.max_in_flight_updates": 30}},
-	"H":      {name: "H", settings: map[string]any{"cluster.routing.rebalance.enable": "none"}},
+	"BG":     {name: "BG", precreate: "empty", dumps: true, settings: map[string]any{"indices.mapping.max_in_flight_updates": 30}},
+	"warm":   {name: "warm", noSwitch: true},
 	"Bpaced": {name: "Bpaced", precreate: "empty", paced: true},
 	"Cpaced": {name: "Cpaced", precreate: "mapping", paced: true},
 }
@@ -626,11 +628,18 @@ type dump struct {
 }
 
 // threadDumps counts write threads that wait inside MappingUpdatedAction.
-func threadDumps(e *engine, sw float64, save string) []dump {
+func threadDumps(e *engine, sw float64, save string, done <-chan struct{}) []dump {
 	var out []dump
 	var sampleStack string
-	for _, off := range []float64{2, 6, 12, 25} {
-		sleepUntil(e, sw+off)
+	defer func() { os.WriteFile(save, []byte(sampleStack), 0o644) }()
+	for _, off := range []float64{2, 6, 12, 25, 45, 70, 100, 140, 200, 280, 380} {
+		for e.now() < sw+off {
+			select {
+			case <-done:
+				return out
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
 		for _, node := range []string{"os1", "os2", "os3"} {
 			at := e.now() - sw
 			b, err := exec.Command("docker", "exec", node, "bash", "-c",
@@ -655,20 +664,25 @@ func threadDumps(e *engine, sw float64, save string) []dump {
 			out = append(out, d)
 		}
 	}
-	os.WriteFile(save, []byte(sampleStack), 0o644)
 	return out
 }
 
 type tasks struct {
-	CreateIndex int     `json:"create_index"`
-	PutMapping  int     `json:"put_mapping_tasks"`
-	PutUpdates  int     `json:"put_mapping_state_updates"`
-	CreateP50   float64 `json:"create_compute_p50_ms"`
-	CreatePub   float64 `json:"create_publish_p50_ms"`
+	CreateIndex   int     `json:"create_index"`
+	PutMapping    int     `json:"put_mapping_tasks"`
+	PutUpdates    int     `json:"put_mapping_state_updates"`
+	CreateCompute float64 `json:"create_compute_p50_ms"`
+	CreatePublish float64 `json:"create_publish_p50_ms"`
+	PutCompute    float64 `json:"put_mapping_compute_p50_ms"`
+	PutPublish    float64 `json:"put_mapping_publish_p50_ms"`
 }
 
-var tookRe = regexp.MustCompile(`took \[([0-9.]+)(ms|s|m|micros|nanos)\] to compute cluster state update for \[create-index`)
-var doneRe = regexp.MustCompile(`took \[([0-9.]+)(ms|s|m|micros|nanos)\] done publishing updated cluster state.*\[create-index`)
+var (
+	batchRe = regexp.MustCompile(`count:(\d+) and sample tasks: (auto create|create-index|put-mapping)`)
+	tookRe  = regexp.MustCompile(`took \[([0-9.]+)(ms|s|m|micros|nanos)\] to compute cluster state update`)
+	verRe   = regexp.MustCompile(`publishing cluster state version \[(\d+)\]`)
+	doneRe  = regexp.MustCompile(`on successful publication of cluster state \(version: (\d+),`)
+)
 
 func millis(v, unit string) float64 {
 	f, _ := strconv.ParseFloat(v, 64)
@@ -683,6 +697,14 @@ func median(v []float64) float64 {
 	return v[len(v)/2]
 }
 
+func logTime(l string) time.Time {
+	if len(l) < 25 {
+		return time.Time{}
+	}
+	t, _ := time.Parse("2006-01-02T15:04:05,000", l[1:24])
+	return t
+}
+
 // countTasks reads the DEBUG log of the elected cluster manager.
 func countTasks(since, until time.Time, save string) tasks {
 	cm := strings.TrimSpace(string(must("GET", "/_cat/cluster_manager?h=node", "")))
@@ -692,31 +714,45 @@ func countTasks(since, until time.Time, save string) tasks {
 		logf("docker logs: %v", err)
 	}
 	var t tasks
-	var comp, done []float64
+	comp, pub := map[string][]float64{}, map[string][]float64{}
+	published := map[string]time.Time{}
 	var sampleLines []string
 	seen := map[string]int{}
 	for _, l := range strings.Split(string(out), "\n") {
-		if strings.Contains(l, "executing cluster state update for") {
-			t.CreateIndex += strings.Count(l, "create-index [")
-			if n := strings.Count(l, "put-mapping"); n > 0 {
-				t.PutMapping += n
-				t.PutUpdates++
+		kind, n := "", 0
+		if m := batchRe.FindStringSubmatch(l); m != nil {
+			n, _ = strconv.Atoi(m[1])
+			kind = "create"
+			if m[2] == "put-mapping" {
+				kind = "put"
 			}
 		}
-		if m := tookRe.FindStringSubmatch(l); m != nil {
-			comp = append(comp, millis(m[1], m[2]))
-		}
-		if m := doneRe.FindStringSubmatch(l); m != nil {
-			done = append(done, millis(m[1], m[2]))
-		}
-		for _, k := range []string{"executing cluster state update", "to compute cluster state update", "publishing", "notify"} {
-			if strings.Contains(l, k) && seen[k] < 3 {
-				seen[k]++
+		if kind != "" && strings.Contains(l, "executing cluster state update for") {
+			if kind == "put" {
+				t.PutMapping += n
+				t.PutUpdates++
+			} else {
+				t.CreateIndex += n
+			}
+			if seen[kind] < 3 {
+				seen[kind]++
 				sampleLines = append(sampleLines, l[:min(len(l), 900)])
 			}
 		}
+		if m := tookRe.FindStringSubmatch(l); m != nil && kind != "" {
+			comp[kind] = append(comp[kind], millis(m[1], m[2]))
+		}
+		if m := verRe.FindStringSubmatch(l); m != nil {
+			published[m[1]] = logTime(l)
+		}
+		if m := doneRe.FindStringSubmatch(l); m != nil && kind != "" {
+			if at, ok := published[m[1]]; ok {
+				pub[kind] = append(pub[kind], float64(logTime(l).Sub(at).Milliseconds()))
+			}
+		}
 	}
-	t.CreateP50, t.CreatePub = median(comp), median(done)
+	t.CreateCompute, t.CreatePublish = median(comp["create"]), median(pub["create"])
+	t.PutCompute, t.PutPublish = median(comp["put"]), median(pub["put"])
 	os.WriteFile(save, []byte(strings.Join(sampleLines, "\n")), 0o644)
 	return t
 }
@@ -728,7 +764,10 @@ type result struct {
 	Rate      int            `json:"offered_rate"`
 	NewIdx    int            `json:"new_indices"`
 	Before    window         `json:"before"`
+	First     window         `json:"first_120s"`
 	During    window         `json:"switch"`
+	Recovered bool           `json:"recovered"`
+	Observed  float64        `json:"observed_s"`
 	After     window         `json:"after"`
 	Recovery  float64        `json:"recovery_s"`
 	Tasks     tasks          `json:"tasks"`
@@ -791,22 +830,27 @@ func cycle(v variant, c, prefill int) {
 		logf("precreate %.1fs %+v", res.PreSec, pw)
 	}
 
-	if !v.paced {
+	if !v.paced && !v.noSwitch {
 		sw := e.now() + 1
 		wall := time.Now()
 		e.switchAt.Store(math.Float64bits(sw))
 		var dumps chan []dump
+		done := make(chan struct{})
 		if v.dumps {
 			dumps = make(chan []dump, 1)
-			go func() { dumps <- threadDumps(e, sw, fmt.Sprintf("%s/stack-%d-%s.txt", outDir, c, v.name)) }()
+			go func() { dumps <- threadDumps(e, sw, fmt.Sprintf("%s/stack-%d-%s.txt", outDir, c, v.name), done) }()
 		}
-		minEnd, maxEnd := sw+v.spread+float64(envInt("OBSERVE", 60)), sw+v.spread+240
+		minEnd, maxEnd := sw+v.spread+float64(envInt("OBSERVE", 60)), sw+v.spread+480
 		sleepUntil(e, minEnd)
 		for e.now() < maxEnd && e.window(e.now()-4, e.now()).MaxBacklog > int64(3*rate) {
 			time.Sleep(2 * time.Second)
 		}
 		end := e.now()
-		res.During = e.window(sw, sw+v.spread+45)
+		close(done)
+		res.First = e.window(sw, sw+120)
+		res.During = e.window(sw, end)
+		res.Observed = end - sw
+		res.Recovered = e.window(end-4, end).MaxBacklog <= int64(3*rate)
 		res.After = e.window(end-20, end)
 		// Recovery: the last second in which the writer lagged by more than 2 s of load.
 		e.mu.Lock()
@@ -921,12 +965,9 @@ func main() {
 
 	list := strings.Split(envStr("VARIANTS", "A,C,F"), ",")
 	for c, name := range list {
-		v, ok := variants[strings.TrimPrefix(name, "warm:")]
+		v, ok := variants[name]
 		if !ok {
 			panic("unknown variant " + name)
-		}
-		if strings.HasPrefix(name, "warm:") {
-			v.name, v.dumps = "warmup", false
 		}
 		cycle(v, c, prefill)
 		summary(prefill)
@@ -951,21 +992,36 @@ func summary(prefill int) {
 	data, _ := os.ReadFile(outDir + "/results.jsonl")
 	var b strings.Builder
 	fmt.Fprintf(&b, "prefill %d indices, offered %d docs/s\n\n", prefill, rate)
-	b.WriteString("| cycle | variant | new idx | before | switch+45s | after | min 5s | s<50% | max backlog | recovery s | bulk p95 ms | max pending | max wait ms | create | put-mapping | pre s | pre s<50% | pre min 5s | rejected docs | failed-request docs |\n")
-	b.WriteString("|" + strings.Repeat("---|", 20) + "\n")
+	b.WriteString("| cycle | variant | new idx | before | first 120s | min 5s | s<50% | max backlog | recovery s | recovered | bulk p95 ms | max pending | max wait ms | create | create compute/publish ms | put-mapping | pre s | pre s<50% | pre min 5s | blocked write thr | rejected docs | failed-request docs |\n")
+	b.WriteString("|" + strings.Repeat("---|", 22) + "\n")
 	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var r result
 		if json.Unmarshal([]byte(l), &r) != nil {
 			continue
 		}
 		pre := []string{"", "", ""}
+		tk := r.Tasks
 		if r.Pre != nil {
 			pre = []string{fmt.Sprintf("%.0f", r.PreSec), fmt.Sprint(r.Pre.Below50), fmt.Sprintf("%.0f", r.Pre.Min5s)}
 		}
-		fmt.Fprintf(&b, "| %d | %s | %d | %.0f | %.0f | %.0f | %.0f | %d | %d | %.0f | %.0f | %d | %.0f | %d | %d | %s | %s | %s | %d | %d |\n",
-			r.Cycle, r.Variant, r.NewIdx, r.Before.MeanRate, r.During.MeanRate, r.After.MeanRate, r.During.Min5s, r.During.Below50,
-			r.During.MaxBacklog, r.Recovery, r.During.P95, r.During.MaxPending, r.During.MaxWait, r.Tasks.CreateIndex, r.Tasks.PutMapping,
-			pre[0], pre[1], pre[2], total(r.Rejected), total(r.Failed))
+		if tk.CreateIndex == 0 && r.PreTasks != nil {
+			tk.CreateCompute, tk.CreatePublish = r.PreTasks.CreateCompute, r.PreTasks.CreatePublish
+		}
+		blocked := ""
+		if len(r.Dumps) > 0 {
+			m, n := 0, 0
+			for _, d := range r.Dumps {
+				m = max(m, d.Blocked)
+				if d.Blocked > 0 {
+					n++
+				}
+			}
+			blocked = fmt.Sprintf("max %d, %d of %d dumps", m, n, len(r.Dumps))
+		}
+		fmt.Fprintf(&b, "| %d | %s | %d | %.0f | %.0f | %.0f | %d | %d | %.0f | %v | %.0f | %d | %.0f | %d | %.0f/%.0f | %d | %s | %s | %s | %s | %d | %d |\n",
+			r.Cycle, r.Variant, r.NewIdx, r.Before.MeanRate, r.First.MeanRate, r.During.Min5s, r.During.Below50,
+			r.During.MaxBacklog, r.Recovery, r.Recovered, r.During.P95, r.During.MaxPending, r.During.MaxWait, r.Tasks.CreateIndex,
+			tk.CreateCompute, tk.CreatePublish, r.Tasks.PutMapping, pre[0], pre[1], pre[2], blocked, total(r.Rejected), total(r.Failed))
 	}
 	os.WriteFile(outDir+"/summary.md", []byte(b.String()), 0o644)
 }
