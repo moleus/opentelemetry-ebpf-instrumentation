@@ -9,26 +9,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {job: B1, variants: "warm,A,B,Bpaced"}
-          - {job: C1, variants: "warm,A,C,Cpaced"}
-          - {job: D1, variants: "warm,A,D"}
-          - {job: E1, variants: "warm,A,E"}
-          - {job: F1, variants: "warm,A,F,F256"}
-          - {job: G1, variants: "warm,A,G,BG"}
-          - {job: B2, variants: "warm,B,A,Bpaced"}
-          - {job: C2, variants: "warm,C,A,Cpaced"}
-          - {job: D2, variants: "warm,D,A"}
-          - {job: E2, variants: "warm,E,A"}
-          - {job: F2, variants: "warm,F256,F,A"}
-          - {job: G2, variants: "warm,BG,G,A"}
-          - {job: B3, variants: "warm,A,B,Bpaced"}
-          - {job: C3, variants: "warm,A,C,Cpaced"}
-          - {job: D3, variants: "warm,A,D"}
-          - {job: E3, variants: "warm,A,E"}
-          - {job: F3, variants: "warm,A,F,F256"}
-          - {job: G3, variants: "warm,A,G,BG"}
+          - {job: HO1, variants: "warm,A,H"}
+          - {job: HS1, variants: "warm,A,H2,H2f"}
+          - {job: SP1, variants: "warm,A,D"}
+          - {job: DEP1, variants: "warm,depAll,dep2,dep5"}
+          - {job: HO2, variants: "warm,H,A"}
+          - {job: HS2, variants: "warm,H2f,H2,A"}
+          - {job: SP2, variants: "warm,D,A"}
+          - {job: DEP2, variants: "warm,dep5,dep2,depAll"}
+          - {job: HO3, variants: "warm,A,H"}
+          - {job: HS3, variants: "warm,A,H2,H2f"}
+          - {job: SP3, variants: "warm,A,D"}
+          - {job: DEP3, variants: "warm,depAll,dep2,dep5"}
     env:
       VARIANTS: "${{matrix.variants}}"
+      APPS: "360"
       PREFILL: "1500"
       PREFILL_MINUTES: "12"
       MAX_MINUTES: "48"

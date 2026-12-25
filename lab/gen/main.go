@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	nApps      = 250
+	nLarge     = 65
 	nCommon    = 24
 	poolPerTyp = 200
 	nShared    = 5
@@ -29,14 +29,15 @@ const (
 )
 
 var (
+	nApps    = envInt("APPS", 250)
 	nodes    = []string{"http://127.0.0.1:9201", "http://127.0.0.1:9202", "http://127.0.0.1:9203"}
 	nodeSeq  atomic.Int64
 	hc       = &http.Client{Timeout: 5 * time.Minute, Transport: &http.Transport{MaxIdleConnsPerHost: 512}}
 	rate     = envInt("RATE", 2500)
 	batch    = envInt("BATCH", 500)
 	outDir   = envStr("OUT", "out")
-	appSpec  [nApps][]int
-	cdf      [nApps]float64
+	appSpec  [][]int
+	cdf      []float64
 	levels   = []string{"info", "debug", "warn", "error"}
 	words    = strings.Fields("request handled upstream timeout retry cache miss hit user session token queue worker job done failed connect read write payload response status route limit")
 	midnight = time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour).UnixMilli()
@@ -96,6 +97,7 @@ func fieldName(id int) string {
 func initApps() {
 	r := rand.New(rand.NewSource(1))
 	sum := 0.0
+	appSpec, cdf = make([][]int, nApps), make([]float64, nApps)
 	for i := 0; i < nApps; i++ {
 		n := 36 + r.Intn(91)
 		appSpec[i] = r.Perm(3 * poolPerTyp)[:n]
@@ -263,7 +265,15 @@ type variant struct {
 	paced     bool
 	dumps     bool
 	noSwitch  bool
+	// smallSpread moves the switch of the small applications (rank >= nLarge) to a fixed
+	// moment of this window, by a hash of the name; never means they keep their index.
+	smallSpread float64
+	observe     float64       // fixed observation window after the switch
+	deploy      int           // create this many indices of the small applications, no switch
+	pace        time.Duration // between two deploy creations
 }
+
+const never = 1e12
 
 var variants = map[string]variant{
 	"A":      {name: "A", dumps: true},
@@ -276,6 +286,12 @@ var variants = map[string]variant{
 	"G":      {name: "G", dumps: true, settings: map[string]any{"indices.mapping.max_in_flight_updates": 30}},
 	"BG":     {name: "BG", precreate: "empty", dumps: true, settings: map[string]any{"indices.mapping.max_in_flight_updates": 30}},
 	"warm":   {name: "warm", noSwitch: true},
+	"H":      {name: "H", smallSpread: never},
+	"H2":     {name: "H2", smallSpread: (360 - nLarge) * 40, observe: 360},
+	"H2f":    {name: "H2f", smallSpread: (360 - nLarge) * 8, observe: 360},
+	"depAll": {name: "depAll", noSwitch: true, deploy: 360 - nLarge},
+	"dep2":   {name: "dep2", noSwitch: true, deploy: 150, pace: 2 * time.Second},
+	"dep5":   {name: "dep5", noSwitch: true, deploy: 60, pace: 5 * time.Second},
 	"Bpaced": {name: "Bpaced", precreate: "empty", paced: true},
 	"Cpaced": {name: "Cpaced", precreate: "mapping", paced: true},
 }
@@ -352,6 +368,9 @@ func (e *engine) name(seq int64) (string, int) {
 	sw := math.Float64frombits(e.switchAt.Load())
 	if e.v.spread > 0 {
 		sw += float64(mix(uint64(app)+7)%1000) / 1000 * e.v.spread
+	}
+	if e.v.smallSpread > 0 && app >= nLarge {
+		sw += float64(mix(uint64(app)+7)%1000000) / 1e6 * e.v.smallSpread
 	}
 	day := e.old
 	if at >= sw {
@@ -767,6 +786,7 @@ type result struct {
 	First     window         `json:"first_120s"`
 	During    window         `json:"switch"`
 	Recovered bool           `json:"recovered"`
+	Tail      *window        `json:"after_120s,omitempty"`
 	Observed  float64        `json:"observed_s"`
 	After     window         `json:"after"`
 	Recovery  float64        `json:"recovery_s"`
@@ -830,6 +850,28 @@ func cycle(v variant, c, prefill int) {
 		logf("precreate %.1fs %+v", res.PreSec, pw)
 	}
 
+	if v.deploy > 0 {
+		var list []index
+		for a := nLarge; a < nLarge+v.deploy && a < nApps; a++ {
+			list = append(list, index{name: fmt.Sprintf("app-%03d-%s", a, nw), mapping: mappingFor([]int{a})})
+		}
+		parallel := 32
+		if v.pace > 0 {
+			parallel = 64
+		}
+		res.NewIdx = len(list)
+		t0, w0 := e.now(), time.Now()
+		res.PreErrors = createAll(list, parallel, v.pace)
+		t1, w1 := e.now(), time.Now()
+		res.PreSec = t1 - t0
+		sleepUntil(e, t1+15)
+		pw := e.window(t0, t1+10)
+		res.Pre = &pw
+		pt := countTasks(w0, w1.Add(2*time.Second), fmt.Sprintf("%s/log-%d-%s-pre.txt", outDir, c, v.name))
+		res.PreTasks = &pt
+		logf("deploy %.1fs %+v", res.PreSec, pw)
+	}
+
 	if !v.paced && !v.noSwitch {
 		sw := e.now() + 1
 		wall := time.Now()
@@ -841,6 +883,9 @@ func cycle(v variant, c, prefill int) {
 			go func() { dumps <- threadDumps(e, sw, fmt.Sprintf("%s/stack-%d-%s.txt", outDir, c, v.name), done) }()
 		}
 		minEnd, maxEnd := sw+v.spread+float64(envInt("OBSERVE", 60)), sw+v.spread+720
+		if v.observe > 0 {
+			minEnd, maxEnd = sw+v.observe, sw+v.observe+120
+		}
 		sleepUntil(e, minEnd)
 		for e.now() < maxEnd && e.window(e.now()-4, e.now()).MaxBacklog > int64(3*rate) {
 			time.Sleep(2 * time.Second)
@@ -849,8 +894,20 @@ func cycle(v variant, c, prefill int) {
 		close(done)
 		res.First = e.window(sw, min(sw+120, end))
 		res.During = e.window(sw, end)
+		if end-sw > 150 {
+			tail := e.window(sw+120, end)
+			res.Tail = &tail
+		}
 		res.Observed = end - sw
 		res.Recovered = e.window(end-4, end).MaxBacklog <= int64(3*rate)
+		if v.smallSpread > 0 {
+			res.NewIdx = nLarge
+			for a := nLarge; a < nApps; a++ {
+				if float64(mix(uint64(a)+7)%1000000)/1e6*v.smallSpread < res.Observed {
+					res.NewIdx++
+				}
+			}
+		}
 		res.After = e.window(end-20, end)
 		// Recovery: the last second in which the writer lagged by more than 2 s of load.
 		e.mu.Lock()
@@ -992,8 +1049,8 @@ func summary(prefill int) {
 	data, _ := os.ReadFile(outDir + "/results.jsonl")
 	var b strings.Builder
 	fmt.Fprintf(&b, "prefill %d indices, offered %d docs/s\n\n", prefill, rate)
-	b.WriteString("| cycle | variant | new idx | before | first 120s | min 5s | s<50% | max backlog | recovery s | recovered | bulk p95 ms | max pending | max wait ms | create | create compute/publish ms | put-mapping | pre s | pre s<50% | pre min 5s | blocked write thr | rejected docs | failed-request docs |\n")
-	b.WriteString("|" + strings.Repeat("---|", 22) + "\n")
+	b.WriteString("| cycle | variant | new idx | before | first 120s | min 5s | s<50% | max backlog | recovery s | recovered | bulk p95 ms | max pending | max wait ms | create | create compute/publish ms | put-mapping | pre s | pre s<50% | pre min 5s | blocked write thr | rejected docs | failed-request docs | after 120 s |\n")
+	b.WriteString("|" + strings.Repeat("---|", 23) + "\n")
 	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var r result
 		if json.Unmarshal([]byte(l), &r) != nil || r.Variant == "warm" {
@@ -1018,10 +1075,17 @@ func summary(prefill int) {
 			}
 			blocked = fmt.Sprintf("max %d, %d of %d dumps", m, n, len(r.Dumps))
 		}
-		fmt.Fprintf(&b, "| %d | %s | %d | %.0f | %.0f | %.0f | %d | %d | %.0f | %v | %.0f | %d | %.0f | %d | %.0f/%.0f | %d | %s | %s | %s | %s | %d | %d |\n",
+		tail := ""
+		if r.Tail != nil {
+			tail = fmt.Sprintf("%d s<50%%, min5 %.0f, p95 %.0f ms", r.Tail.Below50, r.Tail.Min5s, r.Tail.P95)
+		}
+		if r.Pre != nil {
+			pre[2] = fmt.Sprintf("%.0f, p95 %.0f ms", r.Pre.Min5s, r.Pre.P95)
+		}
+		fmt.Fprintf(&b, "| %d | %s | %d | %.0f | %.0f | %.0f | %d | %d | %.0f | %v | %.0f | %d | %.0f | %d | %.0f/%.0f | %d | %s | %s | %s | %s | %d | %d | %s |\n",
 			r.Cycle, r.Variant, r.NewIdx, r.Before.MeanRate, r.First.MeanRate, r.During.Min5s, r.During.Below50,
 			r.During.MaxBacklog, r.Recovery, r.Recovered, r.During.P95, r.During.MaxPending, r.During.MaxWait, r.Tasks.CreateIndex,
-			tk.CreateCompute, tk.CreatePublish, r.Tasks.PutMapping, pre[0], pre[1], pre[2], blocked, total(r.Rejected), total(r.Failed))
+			tk.CreateCompute, tk.CreatePublish, r.Tasks.PutMapping, pre[0], pre[1], pre[2], blocked, total(r.Rejected), total(r.Failed), tail)
 	}
 	os.WriteFile(outDir+"/summary.md", []byte(b.String()), 0o644)
 }
