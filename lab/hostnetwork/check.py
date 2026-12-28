@@ -12,7 +12,7 @@ import time
 import urllib.request
 
 HTTP, HTTPS, OUTSIDE = 2000, 1000, 500
-PROXY = "ingress-nginx-controller"
+PROXY = "ingress-nginx"  # the app.kubernetes.io/name label wins over the name of the Deployment
 
 
 def sh(cmd):
