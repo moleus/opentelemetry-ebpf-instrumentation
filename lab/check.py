@@ -1,18 +1,15 @@
 import json, sys, time, urllib.request, pathlib
 cases = [  # name, attributes in, name out, attributes out
- ("GET /a", {"url.full": "https://api.example.com/v1/a?email=jane.doe@example.com&phone=100200300", "url.query": "email=jane.doe@example.com"}, "GET /a", {"url.full": "https://api.example.com/v1/a"}),
- ("GET /login.html;jsessionid=ABC123", {"url.path": "/login.html;TCSESSIONID=ABC123"}, "GET /login.html", {"url.path": "/login.html"}),
- ("GET /u/jane@example.com", {"url.path": "/u/jane%40example.com/orders", "http.route": "/u/jane+x@mail.example.co.uk"}, "GET /u/<email>", {"url.path": "/u/<email>/orders", "http.route": "/u/<email>"}),
- ("orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"]}, "orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"]}),
- ("GET /a?email=jane", {}, "GET /a", {}),
- ("GET http://svc:8080/a;jsessionid=1", {}, "GET http://svc:8080/a", {}),
- ("/a/b?token=1&x=2 y", {}, "/a/b", {}),
- ("SELECT * FROM t WHERE id = ?; COMMIT", {}, "SELECT * FROM t WHERE id = ?; COMMIT", {}),
+ ("GET /a", {"url.full": "https://api.example.com/v1/a?email=jane.doe@example.com&phone=100200300", "url.query": "email=jane.doe@example.com&page=2"}, "GET /a", {"url.full": "https://api.example.com/v1/a?email=…&phone=…", "url.query": "email=…&page=…"}),
+ ("GET /a?email=jane", {}, "GET /a?email=…", {}),
+ ("/a/b?token=1234567890&x=2 y", {}, "/a/b?token=…&x=… y", {}),
+ ("fetch https://api.example.com/v1/a?email=jane.doe@example.com now", {}, "fetch https://api.example.com/v1/a?email=… now", {}),
+ ("GET /x", {"http.url": "http://svc/x?a=1#f", "http.target": "/x?a=1&flag&b=%7B%22q%22%3A1%7D&c="}, "GET /x", {"http.url": "http://svc/x?a=…#f", "http.target": "/x?a=…&flag&b=…&c="}),
+ ("GET /t", {"url.full": "https://api.example.com/t?token=1234567890abcdef&filter=a=b&password=qwerty123"}, "GET /t", {"url.full": "https://api.example.com/t?token=…&filter=…&password=…"}),
+ ("GET /t", {"url.full": "/t?ids[]=1&ids[]=2&next=https://b.example.com/p?q=5"}, "GET /t", {"url.full": "/t?ids[]=…&ids[]=…&next=…"}),
+ ("orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"], "http.route": "/v1/{id}", "url.template": "/v1/*"}, "orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"], "http.route": "/v1/{id}", "url.template": "/v1/*"}),
+ ("SELECT * FROM t WHERE id = ?; COMMIT", {"db.statement": "SELECT * FROM t WHERE a = ? AND b = 1"}, "SELECT * FROM t WHERE id = ?; COMMIT", {"db.statement": "SELECT * FROM t WHERE a = ? AND b = 1"}),
  ("lookup user?", {}, "lookup user?", {}),
- ("HTTP GET /a?x=1", {}, "HTTP GET /a", {}),
- ("fetch https://api.example.com/v1/a?email=jane.doe@example.com now", {}, "fetch https://api.example.com/v1/a", {}),
- ("orders process", {"messaging.client.id": "orders-1", "http.route": "/v1/{id}", "url.template": "/v1/*", "client.address": "caller.shop"}, "orders process", {"messaging.client.id": "orders-1", "http.route": "/v1/{id}", "url.template": "/v1/*", "client.address": "caller.shop"}),
- ("GET /x", {"http.url": "http://svc/x?a=1#f", "http.target": "/x?a=1"}, "GET /x", {"http.url": "http://svc/x", "http.target": "/x"}),
 ]
 def enc(v): return {"intValue": str(v)} if isinstance(v, int) else {"arrayValue": {"values": [enc(x) for x in v]}} if isinstance(v, list) else {"stringValue": v}
 def dec(v):

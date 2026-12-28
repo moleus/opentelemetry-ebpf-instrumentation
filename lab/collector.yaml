@@ -3,25 +3,25 @@ receivers:
     protocols:
       http: {endpoint: 0.0.0.0:4318}
 processors:
-  transform/private_data:
+  transform/query:
     error_mode: ignore
     trace_statements:
       - context: span
         statements:
-          - 'delete_key(span.attributes, "url.query")'
-          - 'replace_pattern(span.attributes["url.full"], "[?#;].*$", "")'
-          - 'replace_pattern(span.attributes["url.path"], "[?#;].*$", "")'
-          - 'replace_pattern(span.attributes["http.url"], "[?#;].*$", "")'
-          - 'replace_pattern(span.attributes["http.target"], "[?#;].*$", "")'
-          - 'replace_pattern(span.name, "(/[^?; ]*)[?;].*$", "$1")'
-          - 'replace_all_patterns(span.attributes, "value", "[A-Za-z0-9._+-]+(@|%40)([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}", "<email>")'
-          - 'replace_pattern(span.name, "[A-Za-z0-9._+-]+(@|%40)([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}", "<email>")'
-
+          - 'replace_all_patterns(span.attributes, "value", "([?&][^=&#\\s]+=)[^&#\\s]+", "$1…")'
+          - 'replace_pattern(span.name, "([?&][^=&#\\s]+=)[^&#\\s]+", "$1…")'
+          - 'replace_pattern(span.attributes["url.query"], "((?:^|&)[^=&#\\s]+=)[^&#\\s]+", "$1…")'
+  redaction/credentials:
+    allow_all_keys: true
+    redact_all_types: true
+    summary: silent
+    blocked_values:
+      - '(?i)(?:password|token|secret|signature)\s*[:=]\s*[^\s,;…]{5,}'
 exporters:
   file: {path: /out/spans.json}
 service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [transform/private_data]
+      processors: [transform/query, redaction/credentials]
       exporters: [file]
