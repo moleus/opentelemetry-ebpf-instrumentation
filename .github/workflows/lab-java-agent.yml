@@ -21,12 +21,15 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "A,B,D"}
-          - {app: opensearch, rep: 1, variants: "A,B,D"}
+          - {app: kafka, rep: 1, variants: "B,A", window: "60"}
+          - {app: opensearch, rep: 1, variants: "B,A", window: "60"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
       VARIANTS: ${{ matrix.variants }}
+      WINDOW: ${{ matrix.window }}
+      KAFKA_IMAGE: apache/kafka:4.3.0
+      OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
       IMAGE_PATCH: ""
     steps:
@@ -40,7 +43,7 @@ jobs:
       - name: Images
         run: |
           for i in "$IMAGE_BASE" "$IMAGE_PATCH"; do [ -z "$i" ] || docker pull -q "$i" & done
-          if [ "$APP" = kafka ]; then docker pull -q apache/kafka:3.9.1; else docker pull -q opensearchproject/opensearch:2.18.0; fi
+          if [ "$APP" = kafka ]; then docker pull -q "$KAFKA_IMAGE"; else docker pull -q "$OS_IMAGE"; fi
           wait
       - name: Measure
         run: python3 -u lab/javaagent/run.py

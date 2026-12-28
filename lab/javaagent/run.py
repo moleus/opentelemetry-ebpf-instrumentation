@@ -37,8 +37,8 @@ SEARCHERS = int(os.environ.get("SEARCHERS", "8"))
 SEARCH_RPS = float(os.environ.get("SEARCH_RPS", "6"))
 BULK_RPS = float(os.environ.get("BULK_RPS", "2"))
 CHURN_RPS = float(os.environ.get("CHURN_RPS", "10"))
-KAFKA_IMAGE = "apache/kafka:3.9.1"
-OS_IMAGE = os.environ.get("OS_IMAGE", "opensearchproject/opensearch:2.18.0")
+KAFKA_IMAGE = os.environ.get("KAFKA_IMAGE", "apache/kafka:4.3.0")
+OS_IMAGE = os.environ.get("OS_IMAGE", "public.ecr.aws/opensearchproject/opensearch:3.9.0")
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAB = "/tmp/lab"
 OUT = f"{LAB}/out"
@@ -217,7 +217,11 @@ def window(name, variant, pid, sampler):
     wait_until(t_load + T_OBI + T_SETTLE)
     log = obi_log(name) if variant != "A" else ""
     app_log = subprocess.run(["docker", "logs", "server"], capture_output=True, text=True)
-    loaded = "A Java agent has been loaded dynamically" in (app_log.stdout + app_log.stderr)
+    app_log = app_log.stdout + app_log.stderr
+    loaded = "A Java agent has been loaded dynamically" in app_log
+    for line in app_log.splitlines():
+        if re.search(r"java agent|obi|bytebuddy|Failed to", line, re.I):
+            print("  jvm: " + line[:300])
     for line in log.splitlines():
         if re.search(r"java|jvm", line, re.I):
             print("  obi: " + line[:300])
@@ -245,6 +249,10 @@ def window(name, variant, pid, sampler):
     c1 = obi_scrape() if variant in "BC" else {}
     if variant in "BC":
         obi_log(name)
+        print(f"  obi series: {len(c1)}; " + "; ".join(f"{k}={v:.0f}" for k, v in sorted(c1.items())[:12]))
+    with open(f"{OUT}/{name}-server.log", "w") as f:
+        r = subprocess.run(["docker", "logs", "--tail", "400", "server"], capture_output=True, text=True)
+        f.write(r.stdout + r.stderr)
     res = {
         "variant": variant, "app": APP, "agent_loaded": loaded, "t0": t0, "t1": t1,
         "rss_mb_mean": round(sum(r["rss"] for r in samples) / len(samples), 1),
@@ -317,13 +325,46 @@ ssl.truststore.location=/certs/ca.pem
 """)
 
 
-JMX_OBJECTS = [
-    "java.nio:type=BufferPool,name=direct",
-    "java.lang:type=ClassLoading",
-    "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=Produce",
-    "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=FetchConsumer",
-]
-JMX_ATTRS = "MemoryUsed,Count,LoadedClassCount,99thPercentile,Mean,50thPercentile"
+JMX_URL = "service:jmx:rmi:///jndi/rmi://server:9999/jmxrmi"
+JMX_DIRECT = "java.nio:type=BufferPool,name=direct"
+JMX_PRODUCE = "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=Produce"
+JMX_FETCH = "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=FetchConsumer"
+
+
+def jmx_tool(path, objects, attrs, *extra):
+    """JmxTool prints rows only when every object has every listed attribute, so one process per group."""
+    cmd = ["docker", "exec", "-e", "KAFKA_HEAP_OPTS=-Xmx96m", "client", "/opt/kafka/bin/kafka-run-class.sh",
+           "org.apache.kafka.tools.JmxTool", "--jmx-url", JMX_URL, "--attributes", attrs, *extra]
+    for o in objects:
+        cmd += ["--object-name", o]
+    return subprocess.Popen(cmd, stdout=open(path, "w"), stderr=subprocess.DEVNULL)
+
+
+def jmx_rows(path, t0, t1):
+    rows = list(csv.reader(open(path)))
+    head = [i for i, r in enumerate(rows) if r and r[0].strip('"') == "time"]
+    if not head:
+        sys.exit(f"JmxTool printed no header in {path}:\n" + "\n".join(",".join(r) for r in rows[:20]))
+    cols = [c.strip().strip('"') for c in rows[head[0]]]
+    data = []
+    for r in rows[head[0] + 1:]:
+        try:
+            vals = [float(x) for x in r]
+        except ValueError:
+            continue
+        if len(vals) == len(cols) and t0 <= vals[0] / 1000 <= t1:
+            data.append(dict(zip(cols, vals)))
+    if not data:
+        sys.exit(f"JmxTool printed no rows in the window in {path}")
+
+    def col(bean, attr):
+        parts = bean.replace(":", ",").split(",") + [attr]
+        match = [c for c in cols if c.endswith(":" + attr) and all(p in c for p in parts)]
+        if len(match) != 1:
+            sys.exit(f"JMX column {bean}:{attr} not found in {cols}")
+        return [d[match[0]] for d in data]
+
+    return data, col
 
 
 def client(*args, detach=False, env=None):
@@ -366,49 +407,28 @@ def kafka_variant(variant):
                f"--throughput {RATE} --record-size {RECORD} --producer.config /conf/client.properties "
                f"--producer-props bootstrap.servers=server:9093 acks=1 linger.ms=0 > /tmp/producer-{i}.log 2>&1",
                detach=True, env={"KAFKA_HEAP_OPTS": "-Xmx256m"})
-    jmx_out = open(f"{OUT}/{name}-jmx.csv", "w")
-    cmd = ["docker", "exec", "-e", "KAFKA_HEAP_OPTS=-Xmx128m", "client", "/opt/kafka/bin/kafka-run-class.sh",
-           "org.apache.kafka.tools.JmxTool", "--jmx-url", "service:jmx:rmi:///jndi/rmi://server:9999/jmxrmi",
-           "--attributes", JMX_ATTRS, "--reporting-interval", "2000"]
-    for o in JMX_OBJECTS:
-        cmd += ["--object-name", o]
-    jmx_proc = subprocess.Popen(cmd, stdout=jmx_out, stderr=subprocess.STDOUT)
+    tools = [jmx_tool(f"{OUT}/{name}-jmx-direct.csv", [JMX_DIRECT], "MemoryUsed,Count", "--reporting-interval", "2000"),
+             jmx_tool(f"{OUT}/{name}-jmx-requests.csv", [JMX_PRODUCE, JMX_FETCH],
+                      "Count,Mean,50thPercentile,99thPercentile", "--reporting-interval", "2000")]
     res, samples = window(name, variant, pid, dict)
-    jmx_proc.terminate()
-    jmx_out.close()
-    rows = list(csv.reader(open(f"{OUT}/{name}-jmx.csv")))
-    head = [i for i, r in enumerate(rows) if r and r[0].strip('"') == "time"]
-    if not head:
-        sys.exit("JmxTool printed no header:\n" + "\n".join(",".join(r) for r in rows[:20]))
-    cols = [c.strip().strip('"') for c in rows[head[0]]]
-    data = []
-    for r in rows[head[0] + 1:]:
-        try:
-            vals = [float(x) for x in r]
-        except ValueError:
-            continue
-        if len(vals) == len(cols) and res["t0"] <= vals[0] / 1000 <= res["t1"]:
-            data.append(dict(zip(cols, vals)))
-    if not data:
-        sys.exit("JmxTool printed no rows in the window")
-    def col(bean, attr):
-        parts = bean.replace(":", ",").split(",") + [attr]
-        match = [c for c in cols if c.endswith(":" + attr) and all(p in c for p in parts)]
-        if len(match) != 1:
-            sys.exit(f"JMX column {bean}:{attr} not found in {cols}")
-        return [d[match[0]] for d in data]
-
-    direct = col(JMX_OBJECTS[0], "MemoryUsed")
+    for t in tools:
+        t.terminate()
+    jmx_tool(f"{OUT}/{name}-jmx-classes.csv", ["java.lang:type=ClassLoading"], "LoadedClassCount",
+             "--one-time", "true").wait(timeout=60)
+    data, col = jmx_rows(f"{OUT}/{name}-jmx-direct.csv", res["t0"], res["t1"])
+    direct = col(JMX_DIRECT, "MemoryUsed")
     res["direct_mb_mean"] = round(sum(direct) / len(direct) / 2**20, 1)
     res["direct_mb_max"] = round(max(direct) / 2**20, 1)
-    res["direct_buffers_max"] = int(max(col(JMX_OBJECTS[0], "Count")))
-    res["classes"] = int(col(JMX_OBJECTS[1], "LoadedClassCount")[-1])
-    produce = col(JMX_OBJECTS[2], "Count")
-    fetch = col(JMX_OBJECTS[3], "Count")
+    res["direct_buffers_max"] = int(max(col(JMX_DIRECT, "Count")))
+    _, classes = jmx_rows(f"{OUT}/{name}-jmx-classes.csv", 0, 1e12)
+    res["classes"] = int(classes("java.lang:type=ClassLoading", "LoadedClassCount")[-1])
+    data, col = jmx_rows(f"{OUT}/{name}-jmx-requests.csv", res["t0"], res["t1"])
+    produce = col(JMX_PRODUCE, "Count")
+    fetch = col(JMX_FETCH, "Count")
     span = (data[-1]["time"] - data[0]["time"]) / 1000
-    res["p99_ms"] = round(col(JMX_OBJECTS[2], "99thPercentile")[-1], 2)
-    res["p50_ms"] = round(col(JMX_OBJECTS[2], "50thPercentile")[-1], 2)
-    res["mean_ms"] = round(col(JMX_OBJECTS[2], "Mean")[-1], 3)
+    res["p99_ms"] = round(col(JMX_PRODUCE, "99thPercentile")[-1], 2)
+    res["p50_ms"] = round(col(JMX_PRODUCE, "50thPercentile")[-1], 2)
+    res["mean_ms"] = round(col(JMX_PRODUCE, "Mean")[-1], 3)
     res["requests_per_s"] = round((produce[-1] - produce[0]) / span, 1)
     res["fetch_per_s"] = round((fetch[-1] - fetch[0]) / span, 1)
     res["truth"] = {"produce": round((produce[-1] - produce[0]) * (res["t1"] - res["t0"]) / span),
