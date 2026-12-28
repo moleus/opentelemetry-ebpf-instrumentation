@@ -237,6 +237,13 @@ static __always_inline void handle_unknown_tcp_connection(void *ctx, call_protoc
                 }
             }
         } else {
+            // pre-agent server connection: send-first here is a reply to a request nobody saw,
+            // registering it would invert the request/response roles
+            if (is_server) {
+                bpf_dbg_printk("Got send as first operation for stale server "
+                               "connection, ignoring...");
+                return;
+            }
             connection_info_part_t server_part = {};
             populate_ephemeral_info(
                 &server_part, &pid_conn->conn, orig_dport, pid_conn->pid, FD_SERVER);
