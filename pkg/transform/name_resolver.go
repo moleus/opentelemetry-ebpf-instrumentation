@@ -231,7 +231,7 @@ func (nr *NameResolver) resolveNames(span *request.Span) {
 			}
 		}
 		pn, ns, _ = nr.resolve(&span.Service, span.Peer, span.PeerName)
-		if pn == "" || pn == span.Peer {
+		if pn == "" || pn == span.Peer || nr.isNodeIP(span.Peer) {
 			pn = span.Service.UID.Name
 			if ns == "" {
 				ns = span.Service.UID.Namespace
@@ -240,7 +240,7 @@ func (nr *NameResolver) resolveNames(span *request.Span) {
 	} else {
 		pn, span.OtherNamespace, span.OtherK8SNamespace = nr.resolve(&span.Service, span.Peer, span.PeerName)
 		hn, ns, _ = nr.resolve(&span.Service, span.Host, span.HostName)
-		if hn == "" || hn == span.Host {
+		if hn == "" || hn == span.Host || nr.isNodeIP(span.Host) {
 			hn = span.Service.UID.Name
 			if ns == "" {
 				ns = span.Service.UID.Namespace
@@ -268,6 +268,16 @@ func (nr *NameResolver) resolveNames(span *request.Span) {
 		"other_namespace", span.OtherNamespace,
 		"other_k8s_namespace", span.OtherK8SNamespace,
 	)
+}
+
+// isNodeIP reports whether the IP is a node's. On the instrumented side of a span it means a hostNetwork pod:
+// the name of the service says more than the name of its node.
+func (nr *NameResolver) isNodeIP(ip string) bool {
+	if nr.store == nil || !nr.sources.Has(ResolverK8s) {
+		return false
+	}
+	om := nr.store.ObjectMetaByIP(ip)
+	return om != nil && om.Meta.Kind == "Node"
 }
 
 func (nr *NameResolver) resolveLocalCloudInventory(span *request.Span) {

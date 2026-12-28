@@ -340,6 +340,60 @@ func TestResolveNodesFromK8s(t *testing.T) {
 	assert.Equal(t, "something", serverSpan.Service.UID.Namespace)
 }
 
+func TestHostNetworkServiceKeepsItsName(t *testing.T) {
+	inf := &fakeInformer{}
+	store := kube.NewStore(inf, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
+	for _, om := range []*informer.ObjectMeta{
+		{Name: "node1", Kind: "Node", Ips: []string{"10.0.0.1"}},
+		{Name: "node2", Kind: "Node", Ips: []string{"10.0.0.2"}},
+		{Name: "caller", Namespace: "apps", Kind: "Pod", Ips: []string{"10.0.1.1"}},
+		{Name: "backend", Namespace: "apps", Kind: "Pod", Ips: []string{"10.0.1.2"}},
+	} {
+		inf.Notify(&informer.Event{Type: informer.EventType_CREATED, Resource: om})
+	}
+	nr := NameResolver{
+		store:   store,
+		cache:   expirable.NewLRU[string, string](10, nil, 5*time.Hour),
+		logger:  nrlog(),
+		sources: resolverSources([]Source{SourceK8s}),
+	}
+	proxy := svc.Attrs{UID: svc.UID{Name: "proxy", Namespace: "edge"}}
+
+	for _, tc := range []struct {
+		name               string
+		span               request.Span
+		wantPeer, wantHost string
+	}{
+		{
+			name:     "calls to a pod",
+			span:     request.Span{Type: request.EventTypeHTTPClient, Peer: "10.0.0.1", Host: "10.0.1.2", Service: proxy},
+			wantPeer: "proxy", wantHost: "backend",
+		},
+		{
+			name:     "calls from a pod",
+			span:     request.Span{Type: request.EventTypeHTTP, Peer: "10.0.1.1", Host: "10.0.0.1", Service: proxy},
+			wantPeer: "caller", wantHost: "proxy",
+		},
+		{
+			name:     "the remote node keeps the node name",
+			span:     request.Span{Type: request.EventTypeHTTP, Peer: "10.0.0.2", Host: "10.0.0.1", Service: proxy},
+			wantPeer: "node2", wantHost: "proxy",
+		},
+		{
+			name:     "an unknown caller keeps its IP for the unresolved-host rename",
+			span:     request.Span{Type: request.EventTypeHTTP, Peer: "203.0.113.7", Host: "10.0.0.1", Service: proxy},
+			wantPeer: "203.0.113.7", wantHost: "proxy",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nr.resolveNames(&tc.span)
+			assert.Equal(t, tc.wantPeer, tc.span.PeerName)
+			assert.Equal(t, tc.wantHost, tc.span.HostName)
+			assert.Equal(t, "edge", tc.span.Service.UID.Namespace)
+		})
+	}
+}
+
 func TestResolveClientFromHost(t *testing.T) {
 	inf := &fakeInformer{}
 	store := kube.NewStore(inf, kube.ResourceLabels{}, nil, imetrics.NoopReporter{})
