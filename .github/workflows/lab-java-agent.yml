@@ -21,8 +21,14 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "C,F", window: "90", heap: "1g"}
-          - {app: kafka, rep: 2, variants: "F,C", window: "90", heap: "1g"}
+          - {app: kafka, rep: 1, variants: "A,B,C,D,E,F", window: "180", heap: "1g"}
+          - {app: kafka, rep: 2, variants: "F,C,D,E,A,B", window: "180", heap: "1g"}
+          - {app: kafka, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "1g"}
+          - {app: opensearch, rep: 1, variants: "A,B,C,D,E,F", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 2, variants: "F,C,D,E,A,B", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "2g"}
+          - {app: executors, rep: 1, variants: "A,C,B,R", window: "180", heap: "1g", rate: "20000"}
+          - {app: executors, rep: 2, variants: "B,C,A", window: "180", heap: "1g", rate: "20000"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
