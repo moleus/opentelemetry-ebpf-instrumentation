@@ -1,0 +1,525 @@
+#!/usr/bin/env python3
+"""Lab: what the OBI Java agent costs a JVM that serves TLS.
+
+One fresh JVM per variant, the same load in every variant:
+  A  no OBI
+  B  OBI with the unchanged agent
+  C  OBI with the patched agent
+  D  unchanged agent after OBI has left
+  E  patched agent after OBI has left
+"""
+import base64
+import csv
+import datetime
+import json
+import os
+import re
+import secrets
+import ssl
+import subprocess
+import sys
+import time
+import urllib.request
+
+APP = os.environ["APP"]
+VARIANTS = os.environ["VARIANTS"].split(",")
+IMAGES = {v: os.environ.get("IMAGE_BASE", "") for v in "BD"}
+IMAGES.update({v: os.environ.get("IMAGE_PATCH", "") for v in "CE"})
+T_OBI = int(os.environ.get("T_OBI", "30"))
+T_SETTLE = int(os.environ.get("T_SETTLE", "75"))
+T_GAP = int(os.environ.get("T_GAP", "15"))
+WINDOW = int(os.environ.get("WINDOW", "180"))
+HEAP = os.environ.get("HEAP", "1g" if APP == "kafka" else "2g")
+PRODUCERS = int(os.environ.get("PRODUCERS", "3"))
+RATE = int(os.environ.get("RATE", "5000"))
+RECORD = int(os.environ.get("RECORD", "1000"))
+SEARCHERS = int(os.environ.get("SEARCHERS", "8"))
+SEARCH_RPS = float(os.environ.get("SEARCH_RPS", "6"))
+BULK_RPS = float(os.environ.get("BULK_RPS", "2"))
+CHURN_RPS = float(os.environ.get("CHURN_RPS", "10"))
+KAFKA_IMAGE = "apache/kafka:3.9.1"
+OS_IMAGE = os.environ.get("OS_IMAGE", "opensearchproject/opensearch:2.18.0")
+HERE = os.path.dirname(os.path.abspath(__file__))
+LAB = "/tmp/lab"
+OUT = f"{LAB}/out"
+PORT = 9093 if APP == "kafka" else 9200
+OS_PASSWORD = "Aa1!" + secrets.token_urlsafe(12)
+CTX = ssl._create_unverified_context()
+TICK = os.sysconf("SC_CLK_TCK")
+
+
+def sh(*cmd, check=True, data=None):
+    r = subprocess.run(cmd, input=data, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        sys.exit(f"FAILED: {' '.join(cmd)}\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
+    return r.stdout.strip()
+
+
+def wait_until(t):
+    while time.time() < t:
+        time.sleep(min(1.0, max(0.0, t - time.time())))
+
+
+def retry(what, fn, seconds):
+    end = time.time() + seconds
+    while True:
+        try:
+            v = fn()
+            if v:
+                return v
+        except Exception as e:  # noqa: BLE001
+            err = e
+        else:
+            err = "not ready"
+        if time.time() > end:
+            sys.exit(f"timeout waiting for {what}: {err}")
+        time.sleep(2)
+
+
+def cleanup():
+    for c in ("obi", "client", "server"):
+        sh("docker", "rm", "-f", "-v", c, check=False)
+
+
+def java_pid(marker):
+    for line in sh("docker", "top", "server", "-eo", "pid,args").splitlines()[1:]:
+        pid, _, args = line.strip().partition(" ")
+        if marker in args and "java" in args.split()[0]:
+            return int(pid)
+    sys.exit(f"no java process with {marker}")
+
+
+def proc_sample(pid):
+    rss = 0
+    with open(f"/proc/{pid}/status") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                rss = int(line.split()[1]) / 1024
+    with open(f"/proc/{pid}/stat") as f:
+        fields = f.read().rsplit(") ", 1)[1].split()
+    return rss, int(fields[11]) / TICK, int(fields[12]) / TICK
+
+
+def obi_start(image):
+    os.makedirs(f"{LAB}/obi", exist_ok=True)
+    with open(f"{LAB}/obi/obi-config.yml", "w") as f:
+        f.write(f"""log_level: info
+javaagent:
+  enabled: true
+discovery:
+  instrument:
+    - open_ports: {PORT}
+routes:
+  unmatched: heuristic
+metrics:
+  features: [application_red]
+prometheus_export:
+  port: 9465
+  path: /metrics
+  ttl: 1h
+  instrumentations: [http, kafka]
+ebpf:
+  context_propagation: disabled
+  track_request_headers: true
+  buffer_sizes: {{http: 8192, kafka: 8192}}
+""")
+    with open(f"{LAB}/obi/rules.yaml", "w") as f:
+        f.write("default: {ratio: 0, errors: false}\nlimits: {spans_per_second: 200, burst: 400}\n")
+    sh("docker", "run", "-d", "--name", "obi", "--privileged", "--pid=host", "--network=host",
+       "-v", f"{LAB}/obi:/config:ro", "-v", f"{LAB}/obi:/etc/obi-agent:ro",
+       "-v", "/sys/kernel/tracing:/sys/kernel/tracing:ro",
+       "-e", "GOGC=50", "-e", "GOMEMLIMIT=358MiB",
+       "-e", "OTEL_EBPF_EXCLUDE_OTEL_INSTRUMENTED_SERVICES=false",
+       image, "--config=/config/obi-config.yml")
+
+
+def obi_log(name):
+    r = subprocess.run(["docker", "logs", "obi"], capture_output=True, text=True)
+    text = r.stdout + r.stderr
+    with open(f"{OUT}/{name}-obi.log", "w") as f:
+        f.write(text)
+    return text
+
+
+def obi_scrape():
+    out = {}
+    try:
+        body = urllib.request.urlopen("http://127.0.0.1:9465/metrics", timeout=10).read().decode()
+    except Exception as e:  # noqa: BLE001
+        print(f"  scrape failed: {e}")
+        return out
+    for line in body.splitlines():
+        m = re.match(r"((?:messaging|http_server|http_client)_\w+_count)\{(.*)\} ([0-9.e+]+)$", line)
+        if not m:
+            continue
+        lb = dict(re.findall(r'(\w+)="([^"]*)"', m.group(2)))
+        key = "|".join([m.group(1).replace("_duration_seconds_count", ""),
+                        lb.get("messaging_operation_name", lb.get("http_request_method", "")),
+                        lb.get("messaging_destination_name", lb.get("http_response_status_code", ""))])
+        out[key] = out.get(key, 0) + float(m.group(3))
+    return out
+
+
+def gc_log(path, t0, t1):
+    pauses, heap_after, eden, region_mb, cycles = [], [], [], 1, 0
+    kinds = {}
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = re.search(r"Heap Region Size: (\d+)M", line)
+            if m:
+                region_mb = int(m.group(1))
+                continue
+            ts = re.match(r"\[(\d{4}-[^\]]+)\]", line)
+            if not ts:
+                continue
+            try:
+                t = datetime.datetime.strptime(ts.group(1), "%Y-%m-%dT%H:%M:%S.%f%z").timestamp()
+            except ValueError:
+                continue
+            if not t0 <= t <= t1:
+                continue
+            m = re.search(r"GC\(\d+\) Pause (\w+).*? (\d+)M->(\d+)M\((\d+)M\) ([\d.]+)ms", line)
+            if m:
+                kinds[m.group(1)] = kinds.get(m.group(1), 0) + 1
+                pauses.append(float(m.group(5)))
+                heap_after.append(int(m.group(3)))
+                continue
+            m = re.search(r"GC\(\d+\) Eden regions: (\d+)->", line)
+            if m:
+                eden.append(int(m.group(1)) * region_mb)
+                continue
+            if re.search(r"GC\(\d+\) Concurrent Mark Cycle [\d.]+ms", line):
+                cycles += 1
+    sec = t1 - t0
+    pauses.sort()
+    return {
+        "gc_young_per_min": round(kinds.get("Young", 0) * 60 / sec, 2),
+        "gc_other_pauses": sum(v for k, v in kinds.items() if k != "Young"),
+        "gc_full": kinds.get("Full", 0),
+        "gc_concurrent_cycles": cycles,
+        "gc_pause_ms_per_s": round(sum(pauses) / sec, 3),
+        "gc_pause_mean_ms": round(sum(pauses) / len(pauses), 2) if pauses else 0,
+        "gc_pause_p99_ms": round(pauses[int(len(pauses) * 0.99) - 1], 2) if pauses else 0,
+        "gc_pause_max_ms": round(pauses[-1], 2) if pauses else 0,
+        "heap_after_gc_mb_mean": round(sum(heap_after) / len(heap_after), 1) if heap_after else 0,
+        "heap_after_gc_mb_max": max(heap_after) if heap_after else 0,
+        "eden_mb_mean": round(sum(eden) / len(eden), 1) if eden else 0,
+    }
+
+
+def window(name, variant, pid, sampler):
+    """Run the common timeline; sampler() returns a dict of JVM numbers read from the application."""
+    t_load = time.time()
+    wait_until(t_load + T_OBI)
+    if variant != "A":
+        obi_start(IMAGES[variant])
+        print(f"  OBI started: {IMAGES[variant]}")
+    wait_until(t_load + T_OBI + T_SETTLE)
+    log = obi_log(name) if variant != "A" else ""
+    app_log = subprocess.run(["docker", "logs", "server"], capture_output=True, text=True)
+    loaded = "A Java agent has been loaded dynamically" in (app_log.stdout + app_log.stderr)
+    for line in log.splitlines():
+        if re.search(r"java|jvm", line, re.I):
+            print("  obi: " + line[:300])
+    if variant != "A" and not loaded:
+        print("  WARNING: the JVM did not report a loaded agent")
+    if variant in "DE":
+        sh("docker", "rm", "-f", "obi")
+        print("  OBI removed")
+    wait_until(t_load + T_OBI + T_SETTLE + T_GAP)
+    t0 = time.time()
+    c0 = obi_scrape() if variant in "BC" else {}
+    rss0, u0, s0 = proc_sample(pid)
+    samples = []
+    while time.time() < t0 + WINDOW:
+        tick = time.time()
+        row = {"t": tick, "rss": proc_sample(pid)[0]}
+        try:
+            row.update(sampler())
+        except Exception as e:  # noqa: BLE001
+            print(f"  sample failed: {e}")
+        samples.append(row)
+        wait_until(tick + 2)
+    t1 = time.time()
+    _, u1, s1 = proc_sample(pid)
+    c1 = obi_scrape() if variant in "BC" else {}
+    if variant in "BC":
+        obi_log(name)
+    res = {
+        "variant": variant, "app": APP, "agent_loaded": loaded, "t0": t0, "t1": t1,
+        "rss_mb_mean": round(sum(r["rss"] for r in samples) / len(samples), 1),
+        "rss_mb_max": round(max(r["rss"] for r in samples), 1),
+        "cpu_user_cores": round((u1 - u0) / (t1 - t0), 3),
+        "cpu_sys_cores": round((s1 - s0) / (t1 - t0), 3),
+        "obi": {k: round(c1[k] - c0.get(k, 0)) for k in sorted(c1) if c1[k] - c0.get(k, 0) > 0},
+    }
+    return res, samples
+
+
+def series(samples, key):
+    return [r[key] for r in samples if key in r]
+
+
+def direct_stats(res, samples):
+    d = series(samples, "direct")
+    if d:
+        res["direct_mb_mean"] = round(sum(d) / len(d) / 2**20, 1)
+        res["direct_mb_max"] = round(max(d) / 2**20, 1)
+        res["direct_buffers_max"] = max(series(samples, "direct_count"))
+    c = series(samples, "classes")
+    if c:
+        res["classes"] = c[-1]
+
+
+# ---------------------------------------------------------------- Kafka
+
+def kafka_setup_files():
+    os.makedirs(f"{LAB}/certs", exist_ok=True)
+    os.makedirs(f"{LAB}/kafka", exist_ok=True)
+    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=server",
+       "-addext", "subjectAltName=DNS:server", "-keyout", f"{LAB}/certs/key.pem", "-out", f"{LAB}/certs/ca.pem")
+    with open(f"{LAB}/certs/keystore.pem", "w") as f:
+        f.write(open(f"{LAB}/certs/key.pem").read() + open(f"{LAB}/certs/ca.pem").read())
+    sh("chmod", "-R", "a+rX", f"{LAB}/certs")
+    jaas = ('org.apache.kafka.common.security.plain.PlainLoginModule required username="admin" '
+            'password="lab-admin" user_admin="lab-admin" user_app="lab-app";')
+    with open(f"{LAB}/kafka/server.properties", "w") as f:
+        f.write(f"""node.id=1
+process.roles=broker,controller
+listeners=SASL_SSL://:9093,CONTROLLER://:9094
+advertised.listeners=SASL_SSL://server:9093
+listener.security.protocol.map=SASL_SSL:SASL_SSL,CONTROLLER:PLAINTEXT
+inter.broker.listener.name=SASL_SSL
+sasl.enabled.mechanisms=PLAIN
+sasl.mechanism.inter.broker.protocol=PLAIN
+listener.name.sasl_ssl.plain.sasl.jaas.config={jaas}
+controller.listener.names=CONTROLLER
+controller.quorum.voters=1@localhost:9094
+offsets.topic.replication.factor=1
+transaction.state.log.replication.factor=1
+transaction.state.log.min.isr=1
+group.initial.rebalance.delay.ms=0
+log.dirs=/tmp/kraft-logs
+log.retention.bytes=268435456
+log.segment.bytes=67108864
+log.retention.check.interval.ms=30000
+ssl.keystore.type=PEM
+ssl.keystore.location=/certs/keystore.pem
+ssl.truststore.type=PEM
+ssl.truststore.location=/certs/ca.pem
+""")
+    with open(f"{LAB}/kafka/client.properties", "w") as f:
+        f.write("""security.protocol=SASL_SSL
+sasl.mechanism=PLAIN
+sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="app" password="lab-app";
+ssl.truststore.type=PEM
+ssl.truststore.location=/certs/ca.pem
+""")
+
+
+JMX_OBJECTS = [
+    "java.nio:type=BufferPool,name=direct",
+    "java.lang:type=ClassLoading",
+    "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=Produce",
+    "kafka.network:type=RequestMetrics,name=TotalTimeMs,request=FetchConsumer",
+]
+JMX_ATTRS = "MemoryUsed,Count,LoadedClassCount,99thPercentile,Mean,50thPercentile"
+
+
+def client(*args, detach=False, env=None):
+    cmd = ["docker", "exec"] + (["-d"] if detach else [])
+    for k, v in (env or {}).items():
+        cmd += ["-e", f"{k}={v}"]
+    return sh(*cmd, "client", *args)
+
+
+def kafka_variant(variant):
+    name = f"kafka-{variant}"
+    cleanup()
+    jmx = ("-Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.port=9999 "
+           "-Dcom.sun.management.jmxremote.rmi.port=9999 -Dcom.sun.management.jmxremote.authenticate=false "
+           "-Dcom.sun.management.jmxremote.ssl=false -Djava.rmi.server.hostname=server")
+    sh("docker", "run", "-d", "--name", "server", "--hostname", "server", "--network", "lab",
+       "-v", f"{LAB}/kafka:/conf:ro", "-v", f"{LAB}/certs:/certs:ro",
+       "-e", f"KAFKA_HEAP_OPTS=-Xms{HEAP} -Xmx{HEAP}", "-e", f"KAFKA_JMX_OPTS={jmx}",
+       "--entrypoint", "sh", KAFKA_IMAGE, "-c",
+       "/opt/kafka/bin/kafka-storage.sh format -t MkU3OEVBNTcwNTJENDM2Qk -c /conf/server.properties >/dev/null && "
+       "exec /opt/kafka/bin/kafka-server-start.sh /conf/server.properties")
+    sh("docker", "run", "-d", "--name", "client", "--network", "lab",
+       "-v", f"{LAB}/kafka:/conf:ro", "-v", f"{LAB}/certs:/certs:ro",
+       "--entrypoint", "sleep", KAFKA_IMAGE, "infinity")
+    admin = ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "server:9093",
+             "--command-config", "/conf/client.properties"]
+    retry("broker", lambda: subprocess.run(["docker", "exec", "client", *admin, "--list"],
+                                           capture_output=True).returncode == 0, 120)
+    for i in range(PRODUCERS):
+        client(*admin, "--create", "--topic", f"orders-{i}", "--partitions", "3")
+    pid = java_pid("kafka.Kafka")
+    for i in range(PRODUCERS):
+        client("sh", "-c",
+               f"/opt/kafka/bin/kafka-consumer-perf-test.sh --bootstrap-server server:9093 --topic orders-{i} "
+               f"--messages 2000000000 --group readers-{i} --consumer.config /conf/client.properties "
+               f"--timeout 3600000 > /tmp/consumer-{i}.log 2>&1",
+               detach=True, env={"KAFKA_HEAP_OPTS": "-Xmx256m"})
+        client("sh", "-c",
+               f"/opt/kafka/bin/kafka-producer-perf-test.sh --topic orders-{i} --num-records 2000000000 "
+               f"--throughput {RATE} --record-size {RECORD} --producer.config /conf/client.properties "
+               f"--producer-props bootstrap.servers=server:9093 acks=1 linger.ms=0 > /tmp/producer-{i}.log 2>&1",
+               detach=True, env={"KAFKA_HEAP_OPTS": "-Xmx256m"})
+    jmx_out = open(f"{OUT}/{name}-jmx.csv", "w")
+    cmd = ["docker", "exec", "-e", "KAFKA_HEAP_OPTS=-Xmx128m", "client", "/opt/kafka/bin/kafka-run-class.sh",
+           "org.apache.kafka.tools.JmxTool", "--jmx-url", "service:jmx:rmi:///jndi/rmi://server:9999/jmxrmi",
+           "--attributes", JMX_ATTRS, "--reporting-interval", "2000"]
+    for o in JMX_OBJECTS:
+        cmd += ["--object-name", o]
+    jmx_proc = subprocess.Popen(cmd, stdout=jmx_out, stderr=subprocess.STDOUT)
+    res, samples = window(name, variant, pid, dict)
+    jmx_proc.terminate()
+    jmx_out.close()
+    rows = list(csv.reader(open(f"{OUT}/{name}-jmx.csv")))
+    head = [i for i, r in enumerate(rows) if r and r[0].strip('"') == "time"]
+    if not head:
+        sys.exit("JmxTool printed no header:\n" + "\n".join(",".join(r) for r in rows[:20]))
+    cols = [c.strip().strip('"') for c in rows[head[0]]]
+    data = []
+    for r in rows[head[0] + 1:]:
+        try:
+            vals = [float(x) for x in r]
+        except ValueError:
+            continue
+        if len(vals) == len(cols) and res["t0"] <= vals[0] / 1000 <= res["t1"]:
+            data.append(dict(zip(cols, vals)))
+    if not data:
+        sys.exit("JmxTool printed no rows in the window")
+    def col(bean, attr):
+        parts = bean.replace(":", ",").split(",") + [attr]
+        match = [c for c in cols if c.endswith(":" + attr) and all(p in c for p in parts)]
+        if len(match) != 1:
+            sys.exit(f"JMX column {bean}:{attr} not found in {cols}")
+        return [d[match[0]] for d in data]
+
+    direct = col(JMX_OBJECTS[0], "MemoryUsed")
+    res["direct_mb_mean"] = round(sum(direct) / len(direct) / 2**20, 1)
+    res["direct_mb_max"] = round(max(direct) / 2**20, 1)
+    res["direct_buffers_max"] = int(max(col(JMX_OBJECTS[0], "Count")))
+    res["classes"] = int(col(JMX_OBJECTS[1], "LoadedClassCount")[-1])
+    produce = col(JMX_OBJECTS[2], "Count")
+    fetch = col(JMX_OBJECTS[3], "Count")
+    span = (data[-1]["time"] - data[0]["time"]) / 1000
+    res["p99_ms"] = round(col(JMX_OBJECTS[2], "99thPercentile")[-1], 2)
+    res["p50_ms"] = round(col(JMX_OBJECTS[2], "50thPercentile")[-1], 2)
+    res["mean_ms"] = round(col(JMX_OBJECTS[2], "Mean")[-1], 3)
+    res["requests_per_s"] = round((produce[-1] - produce[0]) / span, 1)
+    res["fetch_per_s"] = round((fetch[-1] - fetch[0]) / span, 1)
+    res["truth"] = {"produce": round((produce[-1] - produce[0]) * (res["t1"] - res["t0"]) / span),
+                    "fetch": round((fetch[-1] - fetch[0]) * (res["t1"] - res["t0"]) / span)}
+    sh("docker", "cp", "server:/opt/kafka/logs/kafkaServer-gc.log", f"{OUT}/{name}-gc.log")
+    res.update(gc_log(f"{OUT}/{name}-gc.log", res["t0"], res["t1"]))
+    lat = []
+    for i in range(PRODUCERS):
+        for line in client("cat", f"/tmp/producer-{i}.log").splitlines()[-int(WINDOW / 5):]:
+            m = re.search(r"([\d.]+) ms avg latency", line)
+            if m:
+                lat.append(float(m.group(1)))
+    res["client_avg_ms"] = round(sum(lat) / len(lat), 2) if lat else None
+    return res
+
+
+# ---------------------------------------------------------------- OpenSearch
+
+def os_call(method, path, body=None, timeout=30):
+    req = urllib.request.Request(f"https://127.0.0.1:9200{path}", data=body, method=method)
+    req.add_header("Authorization", "Basic " + base64.b64encode(f"admin:{OS_PASSWORD}".encode()).decode())
+    if body is not None:
+        req.add_header("Content-Type", "application/x-ndjson" if path.endswith("_bulk") else "application/json")
+    with urllib.request.urlopen(req, context=CTX, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def os_sample():
+    j = next(iter(os_call("GET", "/_nodes/_local/stats/jvm", timeout=5)["nodes"].values()))["jvm"]
+    return {"direct": j["buffer_pools"]["direct"]["used_in_bytes"],
+            "direct_count": j["buffer_pools"]["direct"]["count"],
+            "classes": j["classes"]["current_loaded_count"]}
+
+
+def opensearch_variant(variant):
+    name = f"opensearch-{variant}"
+    cleanup()
+    sh("docker", "run", "-d", "--name", "server", "--hostname", "server", "--network", "lab", "-p", "9200:9200",
+       "-e", "discovery.type=single-node", "-e", f"OPENSEARCH_INITIAL_ADMIN_PASSWORD={OS_PASSWORD}",
+       "-e", f"OPENSEARCH_JAVA_OPTS=-Xms{HEAP} -Xmx{HEAP}", OS_IMAGE)
+    retry("opensearch", lambda: os_call("GET", "/_cluster/health")["status"] in ("green", "yellow"), 240)
+    index = json.dumps({"settings": {"number_of_shards": 1, "number_of_replicas": 0}}).encode()
+    os_call("PUT", "/docs", index)
+    os_call("PUT", "/ingest", index)
+    words = [secrets.token_hex(4) for _ in range(2000)]
+    for b in range(40):
+        lines = []
+        for i in range(500):
+            lines.append('{"index":{}}')
+            lines.append(json.dumps({"n": b * 500 + i, "text": " ".join(secrets.choice(words) for _ in range(105))}))
+        os_call("POST", "/docs/_bulk", ("\n".join(lines) + "\n").encode(), timeout=120)
+    os_call("POST", "/docs/_refresh")
+    pid = java_pid("org.opensearch.bootstrap.OpenSearch")
+    total = T_OBI + T_SETTLE + T_GAP + WINDOW + 5
+    load = subprocess.Popen(
+        [sys.executable, f"{HERE}/osload.py", OS_PASSWORD, str(total), str(SEARCHERS), str(SEARCH_RPS),
+         str(BULK_RPS), str(CHURN_RPS), f"{OUT}/{name}-load.json"])
+    res, samples = window(name, variant, pid, os_sample)
+    direct_stats(res, samples)
+    load.wait(timeout=120)
+    recs = [r for r in json.load(open(f"{OUT}/{name}-load.json")) if res["t0"] <= r[0] <= res["t1"]]
+    lat = sorted(r[1] for r in recs if r[2] == "search" and r[3] == 200)
+    res["p99_ms"] = round(lat[int(len(lat) * 0.99) - 1], 1)
+    res["p50_ms"] = round(lat[len(lat) // 2], 1)
+    res["mean_ms"] = round(sum(lat) / len(lat), 1)
+    res["requests_per_s"] = round(len(lat) / (res["t1"] - res["t0"]), 1)
+    res["errors"] = sum(1 for r in recs if r[3] != 200)
+    res["mb_per_s"] = round(sum(r[4] for r in recs) / 2**20 / (res["t1"] - res["t0"]), 1)
+    res["truth"] = {}
+    for r in recs:
+        res["truth"][r[2]] = res["truth"].get(r[2], 0) + 1
+    res["truth"]["sampler"] = len(samples)
+    sh("docker", "cp", "server:/usr/share/opensearch/logs/gc.log", f"{OUT}/{name}-gc.log")
+    res.update(gc_log(f"{OUT}/{name}-gc.log", res["t0"], res["t1"]))
+    return res
+
+
+COLUMNS = ["variant", "agent_loaded", "classes", "direct_mb_mean", "direct_mb_max", "direct_buffers_max",
+           "heap_after_gc_mb_mean", "heap_after_gc_mb_max", "eden_mb_mean", "gc_young_per_min", "gc_pause_ms_per_s",
+           "gc_pause_mean_ms", "gc_pause_p99_ms", "gc_pause_max_ms", "gc_concurrent_cycles", "gc_full",
+           "rss_mb_mean", "rss_mb_max", "cpu_user_cores", "cpu_sys_cores", "requests_per_s", "p50_ms", "p99_ms",
+           "mean_ms"]
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    sh("docker", "network", "create", "lab", check=False)
+    if APP == "kafka":
+        kafka_setup_files()
+    results = []
+    for v in VARIANTS:
+        if v != "A" and not IMAGES[v]:
+            print(f"== {v}: no image, skipped")
+            continue
+        print(f"== {APP} {v} {datetime.datetime.utcnow():%T}", flush=True)
+        res = kafka_variant(v) if APP == "kafka" else opensearch_variant(v)
+        print("RESULT " + json.dumps(res), flush=True)
+        results.append(res)
+    cleanup()
+    json.dump(results, open(f"{OUT}/results.json", "w"), indent=1)
+    lines = ["| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+    for r in sorted(results, key=lambda r: r["variant"]):
+        lines.append("| " + " | ".join(str(r.get(c, "")) for c in COLUMNS) + " |")
+    lines.append("")
+    for r in sorted(results, key=lambda r: r["variant"]):
+        lines.append(f"{r['variant']}: truth {json.dumps(r.get('truth'))} obi {json.dumps(r.get('obi'))}")
+    text = "\n".join(lines)
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(f"### {APP}, order {','.join(VARIANTS)}\n\n{text}\n")
+
+
+main()
