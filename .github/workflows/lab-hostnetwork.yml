@@ -1,0 +1,57 @@
+# Lab: does the service graph name a hostNetwork ingress controller, and does it count its requests.
+name: lab-hostnetwork
+on:
+  push:
+    branches: ['lab-hostnetwork']
+    paths: ['lab/hostnetwork/**', '.github/workflows/lab-hostnetwork.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: go test ./pkg/transform/... ./pkg/kube/...
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: before, tag: c289b9502, expect: node}
+          - {variant: after, tag: bb5a15182, expect: names}
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Cluster
+        run: kind create cluster --config lab/hostnetwork/kind.yaml --wait 120s
+      - name: Ingress controller on the host network
+        run: |
+          kubectl apply -f lab/hostnetwork/ingress-nginx.yaml
+          kubectl -n ingress-nginx patch deploy ingress-nginx-controller --type=merge -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null},"template":{"spec":{"hostNetwork":true,"dnsPolicy":"ClusterFirstWithHostNet","nodeSelector":{"role":"proxy","ingress-ready":null}}}}}'
+          kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=240s
+      - name: Applications
+        run: |
+          for i in $(seq 1 20); do kubectl apply -f lab/hostnetwork/apps.yaml && break; sleep 5; done
+          kubectl -n orders rollout status deploy/backend --timeout=180s
+          kubectl -n shop rollout status deploy/caller --timeout=180s
+      - name: Wait for the image
+        run: |
+          for i in $(seq 1 120); do docker manifest inspect "$IMAGE" >/dev/null 2>&1 && exit 0; sleep 10; done; exit 1
+      - name: Agent
+        run: |
+          sed "s#__IMAGE__#${IMAGE}#" lab/hostnetwork/obi.yaml | kubectl apply -f -
+          kubectl -n obi rollout status ds/obi --timeout=300s
+      - name: Check
+        env:
+          EXPECT: ${{ matrix.expect }}
+        run: python3 lab/hostnetwork/check.py
+      - name: Agent log
+        if: always()
+        run: kubectl -n obi logs ds/obi --all-pods=true --tail=30 | cut -c1-300

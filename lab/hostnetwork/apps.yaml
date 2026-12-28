@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: orders}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: backend, namespace: orders}
+spec:
+  selector: {matchLabels: {app: backend}}
+  template:
+    metadata: {labels: {app: backend}}
+    spec:
+      nodeSelector: {role: apps}
+      containers:
+        - {name: backend, image: "hashicorp/http-echo:1.0", args: ["-listen=:8080", "-text=ok"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: backend, namespace: orders}
+spec:
+  selector: {app: backend}
+  ports: [{port: 8080, targetPort: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: backend
+  namespace: orders
+  annotations: {nginx.ingress.kubernetes.io/ssl-redirect: "false"}
+spec:
+  ingressClassName: nginx
+  tls: [{hosts: [api.example.test]}]
+  rules:
+    - host: api.example.test
+      http:
+        paths: [{path: /, pathType: Prefix, backend: {service: {name: backend, port: {number: 8080}}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: caller, namespace: shop}
+spec:
+  selector: {matchLabels: {app: caller}}
+  template:
+    metadata: {labels: {app: caller}}
+    spec:
+      nodeSelector: {role: apps}
+      containers:
+        - {name: caller, image: "python:3.12-alpine", command: ["sleep", "86400"]}
