@@ -27,10 +27,11 @@ import urllib.request
 APP = os.environ["APP"]
 VARIANTS = os.environ["VARIANTS"].split(",")
 IMAGES = {v: os.environ.get("IMAGE_BASE", "") for v in "BD"}
-IMAGES.update({v: os.environ.get("IMAGE_PATCH", "") for v in "CE"})
+IMAGES.update({v: os.environ.get("IMAGE_PATCH", "") for v in "CEFR"})
 T_OBI = int(os.environ.get("T_OBI", "30"))
 T_SETTLE = int(os.environ.get("T_SETTLE", "75"))
 T_GAP = int(os.environ.get("T_GAP", "45"))
+T_RESTART = int(os.environ.get("T_RESTART", "40"))
 WINDOW = int(os.environ.get("WINDOW", "180"))
 HEAP = os.environ.get("HEAP", "2g" if APP == "opensearch" else "1g")
 PRODUCERS = int(os.environ.get("PRODUCERS", "3"))
@@ -215,6 +216,12 @@ def gc_log(path, t0, t1):
     }
 
 
+def heartbeat_age():
+    beat = subprocess.run(["docker", "exec", "server", "stat", "-c", "%Y", "/tmp/obi-java-agent.alive"],
+                          capture_output=True, text=True).stdout.strip()
+    return round(time.time() - int(beat)) if beat.isdigit() else None
+
+
 def window(name, variant, pid, sampler):
     """Run the common timeline; sampler() returns a dict of JVM numbers read from the application."""
     t_load = time.time()
@@ -235,12 +242,18 @@ def window(name, variant, pid, sampler):
             print("  obi: " + line[:300])
     if variant != "A" and not loaded:
         print("  WARNING: the JVM did not report a loaded agent")
-    if variant in "DE":
+    if variant in "DEF":
         sh("docker", "rm", "-f", "obi")
         print("  OBI removed")
     wait_until(t_load + T_OBI + T_SETTLE + T_GAP)
+    restart = {}
+    if variant == "F":
+        restart["heartbeat_age_before_restart_s"] = heartbeat_age()
+        obi_start(IMAGES[variant])
+        print(f"  OBI started again, heartbeat age before: {restart['heartbeat_age_before_restart_s']} s")
+        time.sleep(T_RESTART)
     t0 = time.time()
-    c0 = obi_scrape() if variant in "BC" else {}
+    c0 = obi_scrape() if variant in "BCF" else {}
     rss0, u0, s0 = proc_sample(pid)
     samples = []
     while time.time() < t0 + WINDOW:
@@ -254,12 +267,10 @@ def window(name, variant, pid, sampler):
         wait_until(tick + 2)
     t1 = time.time()
     _, u1, s1 = proc_sample(pid)
-    beat = subprocess.run(["docker", "exec", "server", "stat", "-c", "%Y", "/tmp/obi-java-agent.alive"],
-                          capture_output=True, text=True).stdout.strip()
-    heartbeat_age = round(t1 - int(beat)) if beat.isdigit() else None
-    print(f"  heartbeat file age at the end of the window: {heartbeat_age} s")
-    c1 = obi_scrape() if variant in "BC" else {}
-    if variant in "BC":
+    age = heartbeat_age()
+    print(f"  heartbeat file age at the end of the window: {age} s")
+    c1 = obi_scrape() if variant in "BCF" else {}
+    if variant in "BCF":
         obi_log(name)
         print(f"  obi series: {len(c1)}; " + "; ".join(f"{k}={v:.0f}" for k, v in sorted(c1.items())[:12]))
     with open(f"{OUT}/{name}-server.log", "w") as f:
@@ -271,9 +282,10 @@ def window(name, variant, pid, sampler):
         "rss_mb_max": round(max(r["rss"] for r in samples), 1),
         "cpu_user_cores": round((u1 - u0) / (t1 - t0), 3),
         "cpu_sys_cores": round((s1 - s0) / (t1 - t0), 3),
-        "heartbeat_age_s": heartbeat_age,
+        "heartbeat_age_s": age,
         "obi": {k: round(c1[k] - c0.get(k, 0)) for k in sorted(c1) if c1[k] - c0.get(k, 0) > 0},
     }
+    res.update(restart)
     return res, samples
 
 
@@ -485,12 +497,12 @@ def cgroup_mb(cid, name):
         return 0
 
 
-def executor(name, variant, cycle):
+def executor(name, variant, cycle, read_only=()):
     """One JVM: starts, reads Kafka over TLS as fast as it can, is stopped after EXEC_SECONDS."""
     sh("docker", "rm", "-f", "exec", check=False)
     since = time.time()
     cid = sh("docker", "run", "-d", "--name", "exec", "--hostname", "exec", "--network", "lab",
-             "--memory", f"{EXEC_LIMIT_MB}m", "--memory-swap", f"{EXEC_LIMIT_MB}m",
+             "--memory", f"{EXEC_LIMIT_MB}m", "--memory-swap", f"{EXEC_LIMIT_MB}m", *read_only,
              "-v", f"{LAB}/kafka:/conf:ro", "-v", f"{LAB}/certs:/certs:ro",
              "-e", f"KAFKA_HEAP_OPTS=-Xms{EXEC_HEAP_MB}m -Xmx{EXEC_HEAP_MB}m -XX:+AlwaysPreTouch",
              "-e", f"KAFKA_JMX_OPTS={jmx_opts('exec', 9998)}",
@@ -545,7 +557,7 @@ def executor(name, variant, cycle):
                 continue
             if "Java Agent loaded" in line:
                 res["attach"] = " ".join(re.findall(r"(?:load|total)=\S+", line))
-            elif "java attach timed out" in line or "couldn't attach" in line:
+            elif "java attach timed out" in line or "couldn't attach" in line or "temp directory" in line:
                 res["attach"] = "failed: " + re.sub(r".*msg=", "", line)[:80]
     print("  JVM " + json.dumps(res), flush=True)
     return res
@@ -559,7 +571,8 @@ def executors_variant(variant):
     if variant != "A":
         obi_start(IMAGES[variant], "cmd_args: '*--group executors*'", "60s")
     time.sleep(20)
-    jvms = [executor(name, variant, i) for i in range(EXEC_CYCLES)]
+    read_only = ("--read-only", "--tmpfs", "/work", "-e", "LOG_DIR=/work") if variant == "R" else ()
+    jvms = [executor(name, variant, i, read_only) for i in range(2 if variant == "R" else EXEC_CYCLES)]
     res = {"variant": variant, "app": APP, "heap_mb": EXEC_HEAP_MB, "limit_mb": EXEC_LIMIT_MB, "jvms": jvms,
            "oom_kills": sum(j["oom_killed"] for j in jvms)}
     for key in ("rss_peak_mb", "cgroup_peak_mb", "direct_mb_max", "direct_buffers_max", "consumed_mb",
@@ -609,7 +622,7 @@ def opensearch_variant(variant):
         os_call("POST", "/docs/_bulk", ("\n".join(lines) + "\n").encode(), timeout=120)
     os_call("POST", "/docs/_refresh")
     pid = java_pid("org.opensearch.bootstrap.OpenSearch")
-    total = T_OBI + T_SETTLE + T_GAP + WINDOW + 5
+    total = T_OBI + T_SETTLE + T_GAP + T_RESTART + WINDOW + 5
     load = subprocess.Popen(
         [sys.executable, f"{HERE}/osload.py", OS_PASSWORD, str(total), str(SEARCHERS), str(SEARCH_RPS),
          str(BULK_RPS), str(CHURN_RPS), f"{OUT}/{name}-load.json"])

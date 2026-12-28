@@ -21,13 +21,13 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "A,B,C,D,E", window: "180", heap: "1g"}
-          - {app: kafka, rep: 2, variants: "C,D,E,A,B", window: "180", heap: "1g"}
+          - {app: kafka, rep: 1, variants: "A,B,C,D,E,F", window: "180", heap: "1g"}
+          - {app: kafka, rep: 2, variants: "F,C,D,E,A,B", window: "180", heap: "1g"}
           - {app: kafka, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "1g"}
-          - {app: opensearch, rep: 1, variants: "A,B,C,D,E", window: "180", heap: "2g"}
-          - {app: opensearch, rep: 2, variants: "C,D,E,A,B", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 1, variants: "A,B,C,D,E,F", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 2, variants: "F,C,D,E,A,B", window: "180", heap: "2g"}
           - {app: opensearch, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "2g"}
-          - {app: executors, rep: 1, variants: "A,C,B", window: "180", heap: "1g", rate: "20000"}
+          - {app: executors, rep: 1, variants: "A,C,B,R", window: "180", heap: "1g", rate: "20000"}
           - {app: executors, rep: 2, variants: "B,C,A", window: "180", heap: "1g", rate: "20000"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
@@ -40,7 +40,7 @@ jobs:
       KAFKA_IMAGE: apache/kafka:4.3.0
       OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
-      IMAGE_PATCH: ghcr.io/moleus/obi-agent:9d5564a86
+      IMAGE_PATCH: ghcr.io/moleus/obi-agent:9b8b13295
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
