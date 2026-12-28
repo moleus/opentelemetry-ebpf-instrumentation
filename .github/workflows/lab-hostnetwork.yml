@@ -41,6 +41,12 @@ jobs:
           for i in $(seq 1 20); do kubectl apply -f lab/hostnetwork/apps.yaml && break; sleep 5; done
           kubectl -n orders rollout status deploy/backend --timeout=180s
           kubectl -n shop rollout status deploy/caller --timeout=180s
+      - name: Keep the pod address on the way to a node
+        run: |
+          net=$(docker network inspect kind | jq -r '.[0].IPAM.Config[].Subnet | select(contains(":") | not)')
+          for n in lab-worker lab-worker2; do
+            docker exec "$n" sh -c "iptables -t nat -I POSTROUTING 1 -d $net -j ACCEPT; iptables -t nat -S POSTROUTING"
+          done
       - name: Wait for the image
         run: |
           for i in $(seq 1 120); do docker manifest inspect "$IMAGE" >/dev/null 2>&1 && exit 0; sleep 10; done; exit 1
