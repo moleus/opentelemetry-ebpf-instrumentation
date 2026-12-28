@@ -21,7 +21,14 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: executors, rep: smoke, variants: "A,B", window: "180", heap: "1g", cycles: "1"}
+          - {app: kafka, rep: 1, variants: "A,B,C,D,E", window: "180", heap: "1g"}
+          - {app: kafka, rep: 2, variants: "C,D,E,A,B", window: "180", heap: "1g"}
+          - {app: kafka, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "1g"}
+          - {app: opensearch, rep: 1, variants: "A,B,C,D,E", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 2, variants: "C,D,E,A,B", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 3, variants: "E,A,B,C,D", window: "180", heap: "2g"}
+          - {app: executors, rep: 1, variants: "A,C,B", window: "180", heap: "1g", rate: "20000"}
+          - {app: executors, rep: 2, variants: "B,C,A", window: "180", heap: "1g", rate: "20000"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
@@ -29,6 +36,7 @@ jobs:
       WINDOW: ${{ matrix.window }}
       HEAP: ${{ matrix.heap }}
       EXEC_CYCLES: ${{ matrix.cycles || '5' }}
+      RATE: ${{ matrix.rate || '5000' }}
       KAFKA_IMAGE: apache/kafka:4.3.0
       OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
