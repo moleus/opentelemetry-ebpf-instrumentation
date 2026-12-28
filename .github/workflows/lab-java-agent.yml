@@ -21,10 +21,10 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "C,C", window: "60", heap: "1g"}
-          - {app: kafka, rep: 2, variants: "C,C", window: "60", heap: "1g"}
-          - {app: kafka, rep: 3, variants: "C,C", window: "60", heap: "1g"}
-          - {app: executors, rep: 1, variants: "C,B", window: "180", heap: "1g", rate: "20000", cycles: "3"}
+          - {app: kafka, rep: 1, variants: "C,F,C", window: "60", heap: "1g"}
+          - {app: kafka, rep: 2, variants: "F,C,C", window: "60", heap: "1g"}
+          - {app: kafka, rep: 3, variants: "C,C,F", window: "60", heap: "1g"}
+          - {app: executors, rep: 1, variants: "C", window: "180", heap: "1g", rate: "20000", cycles: "3"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
@@ -36,7 +36,7 @@ jobs:
       KAFKA_IMAGE: apache/kafka:4.3.0
       OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
-      IMAGE_PATCH: ghcr.io/moleus/obi-agent:30f2f939b
+      IMAGE_PATCH: ghcr.io/moleus/obi-agent:cd99a2209
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
