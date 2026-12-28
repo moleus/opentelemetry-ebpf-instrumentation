@@ -127,6 +127,58 @@ public class ByteBufferExtractor {
     return dstBuffer;
   }
 
+  public static byte[] copy(ByteBuffer src, int position, int len) {
+    byte[] out = new byte[len];
+    if (src.hasArray()) {
+      System.arraycopy(src.array(), src.arrayOffset() + position, out, 0, len);
+      return out;
+    }
+    ByteBuffer view = src.duplicate();
+    b(view).limit(position + len);
+    b(view).position(position);
+    view.get(out);
+    return out;
+  }
+
+  public static byte[] copy(ByteBuffer[] bufs, int[] starts, int len) {
+    byte[] out = new byte[len];
+    int total = 0;
+    for (int i = 0; i < bufs.length && total < len; i++) {
+      if (bufs[i] == null || starts[i] < 0) {
+        continue;
+      }
+      int n = Math.min(b(bufs[i]).position() - starts[i], len - total);
+      if (n <= 0) {
+        continue;
+      }
+      ByteBuffer view = bufs[i].duplicate();
+      b(view).limit(starts[i] + n);
+      b(view).position(starts[i]);
+      view.get(out, total, n);
+      total += n;
+    }
+    return out;
+  }
+
+  // Must equal keyFromUsedBuffer of the buffer SSLEngine.wrap filled with these bytes.
+  public static String keyFromFreshBuffers(ByteBuffer[] srcs) {
+    byte[] bytes = new byte[MAX_KEY_SIZE];
+    int total = 0;
+    for (int i = 0; i < srcs.length && total < MAX_KEY_SIZE; i++) {
+      if (srcs[i] == null) {
+        continue;
+      }
+      int n = Math.min(b(srcs[i]).remaining(), MAX_KEY_SIZE - total);
+      if (n <= 0) {
+        continue;
+      }
+      ByteBuffer view = srcs[i].duplicate();
+      view.get(bytes, total, n);
+      total += n;
+    }
+    return Arrays.toString(total == MAX_KEY_SIZE ? bytes : Arrays.copyOf(bytes, total));
+  }
+
   // same concept as reading used bytes, except we produce a string from
   // the values that we'll be using as unique keys
   public static String keyFromUsedBuffer(ByteBuffer buf) {

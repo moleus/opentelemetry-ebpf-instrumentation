@@ -153,6 +153,7 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 			javaInjections = newJavaInjectionQueue(ta.log, injectionSlot, ta.javaInjector.NewExecutable)
 			javaInjections.start(ctx)
 			defer javaInjections.wait()
+			go ta.javaInjector.RunHeartbeats(ctx)
 		}
 
 		var nodeInjections *injectionQueue[nodejs.InjectionTarget]

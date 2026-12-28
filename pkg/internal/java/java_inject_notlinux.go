@@ -15,3 +15,5 @@ func NewJavaInjector(_ any) (*JavaInjector, error) { return nil, nil }
 func (*JavaInjector) NewExecutable(_ context.Context, _ InjectionTarget) error {
 	return nil
 }
+
+func (*JavaInjector) RunHeartbeats(_ context.Context) {}

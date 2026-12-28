@@ -8,25 +8,39 @@ package io.opentelemetry.obi.java.ebpf;
 import io.opentelemetry.obi.java.instrumentations.data.Connection;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class ConnectionInfo {
-  private static byte[] empty = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+  public static final int SIZE = 36;
+  private static final byte[] EMPTY = new byte[SIZE];
 
-  private static void writeInetAddress(NativeMemory mem, int off, InetAddress addr) {
+  private static void putInetAddress(byte[] out, int off, InetAddress addr) {
     if (addr == null) {
-      mem.write(off, empty, 0, empty.length);
       return;
     }
     byte[] data = addr.getAddress();
     if (data.length == 16) { // IPv6
-      mem.write(off, data, 0, data.length);
+      System.arraycopy(data, 0, out, off, 16);
     } else if (data.length == 4) { // IPv4
-      byte[] ipv6data = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, (byte) 0xff, (byte) 0xff, 0, 0, 0, 0};
-      System.arraycopy(data, 0, ipv6data, 12, 4);
-      mem.write(off, ipv6data, 0, ipv6data.length);
+      out[off + 10] = (byte) 0xff;
+      out[off + 11] = (byte) 0xff;
+      System.arraycopy(data, 0, out, off + 12, 4);
     } else {
       throw new RuntimeException("unknown InetAddress format");
     }
+  }
+
+  // connection_info_t
+  public static byte[] encode(
+      InetAddress firstAddress, int firstPort, InetAddress secondAddress, int secondPort) {
+    byte[] out = new byte[SIZE];
+    putInetAddress(out, 0, firstAddress);
+    putInetAddress(out, 16, secondAddress);
+    ByteBuffer ports = ByteBuffer.wrap(out, 32, 4).order(ByteOrder.nativeOrder());
+    ports.putShort((short) firstPort);
+    ports.putShort((short) secondPort);
+    return out;
   }
 
   public static int writeRecvConnectionInfo(NativeMemory mem, int off, Socket sock) {
@@ -37,20 +51,8 @@ public class ConnectionInfo {
   }
 
   public static int writeRecvConnectionInfo(NativeMemory mem, int off, Connection conn) {
-    InetAddress remoteAddress = conn.getRemoteAddress();
-    writeInetAddress(mem, off, remoteAddress);
-    off += 16;
-    InetAddress localAddress = conn.getLocalAddress();
-    writeInetAddress(mem, off, localAddress);
-    off += 16;
-    int remotePort = conn.getRemotePort();
-    mem.setShort(off, (short) remotePort);
-    off += 2;
-    int localPort = conn.getLocalPort();
-    mem.setShort(off, (short) localPort);
-    off += 2;
-
-    return off;
+    mem.write(off, conn.recvInfo(), 0, SIZE);
+    return off + SIZE;
   }
 
   public static int writeSendConnectionInfo(NativeMemory mem, int off, Socket sock) {
@@ -61,25 +63,12 @@ public class ConnectionInfo {
   }
 
   public static int writeSendConnectionInfo(NativeMemory mem, int off, Connection conn) {
-    InetAddress localAddress = conn.getLocalAddress();
-    writeInetAddress(mem, off, localAddress);
-    off += 16;
-    InetAddress remoteAddress = conn.getRemoteAddress();
-    writeInetAddress(mem, off, remoteAddress);
-    off += 16;
-    int localPort = conn.getLocalPort();
-    mem.setShort(off, (short) localPort);
-    off += 2;
-    int remotePort = conn.getRemotePort();
-    mem.setShort(off, (short) remotePort);
-    off += 2;
-
-    return off;
+    mem.write(off, conn.sendInfo(), 0, SIZE);
+    return off + SIZE;
   }
 
   public static int writeEmptyConnectionInfo(NativeMemory mem, int off) {
-    byte[] empty = new byte[36];
-    mem.write(off, empty, 0, empty.length);
-    return off + 36;
+    mem.write(off, EMPTY, 0, SIZE);
+    return off + SIZE;
   }
 }

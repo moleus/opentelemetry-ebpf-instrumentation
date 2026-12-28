@@ -14,7 +14,9 @@ import io.opentelemetry.obi.java.instrumentations.data.BytesWithLen;
 import io.opentelemetry.obi.java.instrumentations.data.Connection;
 import io.opentelemetry.obi.java.instrumentations.data.JdkHttpClientPropagation;
 import io.opentelemetry.obi.java.instrumentations.data.JdkHttpClientTask;
+import io.opentelemetry.obi.java.instrumentations.data.SSLCapture;
 import io.opentelemetry.obi.java.instrumentations.data.SSLStorage;
+import io.opentelemetry.obi.java.instrumentations.data.SessionState;
 import io.opentelemetry.obi.java.instrumentations.util.ByteBufferExtractor;
 import io.opentelemetry.obi.java.instrumentations.util.CappedConcurrentHashMap;
 import io.opentelemetry.obi.java.instrumentations.util.NettyChannelExtractor;
@@ -118,6 +120,14 @@ public class Agent {
   // Main agent load and instrumentation code, this gets invoked directly with -javaagent on the
   // command line
   public static void premain(String agentArgs, Instrumentation inst) {
+    try {
+      install(agentArgs, inst);
+    } finally {
+      captureInstalled(true);
+    }
+  }
+
+  private static void install(String agentArgs, Instrumentation inst) {
     String osName = System.getProperty("os.name").toLowerCase(Locale.getDefault());
     if (!osName.contains("linux")) {
       System.err.println(
@@ -147,6 +157,8 @@ public class Agent {
       if (Agent.debugOn) {
         setupInstrumentationsDebugging();
       }
+      watchHeartbeat(opts.get("heartbeat"));
+      captureInstalled(false);
     } catch (Exception x) {
       System.err.println("Failed to load agent");
       x.printStackTrace(System.err);
@@ -200,8 +212,12 @@ public class Agent {
 
   // Needed for Dynamic Agent Injection
   public static void agentmain(String args, Instrumentation inst) {
-    premain(args, inst);
-    retransformLoadedClasses(inst);
+    try {
+      install(args, inst);
+      retransformLoadedClasses(inst);
+    } finally {
+      captureInstalled(true);
+    }
   }
 
   // Package-private for testing. Retransforms already-loaded classes that match the agent's
@@ -264,6 +280,10 @@ public class Agent {
     Class.forName(SSLStorage.class.getName());
     Class.forName(ByteBufferExtractor.class.getName());
     Class.forName(NativeMemory.class.getName());
+    Class.forName(PacketPool.class.getName());
+    Class.forName(Heartbeat.class.getName());
+    Class.forName(SessionState.class.getName());
+    Class.forName(SSLCapture.class.getName());
     Class.forName(NativeLib.class.getName());
     Class.forName(CappedConcurrentHashMap.class.getName());
 
@@ -333,6 +353,7 @@ public class Agent {
             io.opentelemetry.obi.java.ebpf.IOCTLPacket.class.getName(),
             io.opentelemetry.obi.java.ebpf.OperationType.class.getName(),
             io.opentelemetry.obi.java.ebpf.NativeMemory.class.getName(),
+            io.opentelemetry.obi.java.ebpf.Heartbeat.class.getName(),
           }) {
         Class.forName(name, true, null);
       }
@@ -350,6 +371,14 @@ public class Agent {
         bootstrapThreadInfo.getDeclaredMethod("initVtEmitPool").invoke(null);
       } catch (Throwable t) {
         System.err.println("Failed to arm VT emit buffers, VT correlation disabled: " + t);
+      }
+
+      try {
+        Class.forName(PacketPool.class.getName(), true, null)
+            .getDeclaredMethod("init")
+            .invoke(null);
+      } catch (Throwable t) {
+        System.err.println("Failed to allocate TLS packet buffers, TLS capture disabled: " + t);
       }
     } catch (Exception e) {
       if (Agent.debugOn) {
@@ -412,6 +441,26 @@ public class Agent {
     } else {
       throw new Exception("agent not found in jar file");
     }
+  }
+
+  // Must be called after we've called injectBootstrapClasses
+  private static void captureInstalled(boolean installed) {
+    try {
+      Class.forName(Heartbeat.class.getName(), true, null)
+          .getDeclaredMethod(installed ? "installed" : "installing")
+          .invoke(null);
+    } catch (Throwable ignored) {
+      // The bootstrap copy is missing only when the agent failed to load.
+    }
+  }
+
+  private static void watchHeartbeat(String path) throws Exception {
+    if (path == null || path.isEmpty()) {
+      return;
+    }
+    Class.forName(Heartbeat.class.getName(), true, null)
+        .getDeclaredMethod("watch", String.class)
+        .invoke(null, path);
   }
 
   // Must be called after we've called injectBootstrapClasses

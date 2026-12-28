@@ -151,8 +151,8 @@ class SSLStorageTest {
   @AfterEach
   void cleanup() {
     // Clean up thread locals
-    SSLStorage.unencrypted.remove();
-    SSLStorage.nettyConnection.remove();
+    SSLStorage.nettyContext.remove();
+    SSLStorage.reset();
     SSLStorage.exitSSLSocketRead();
     SSLStorage.exitSSLSocketWrite();
     SSLStorage.restoreJdkHttpClientContext(0);
@@ -178,15 +178,30 @@ class SSLStorageTest {
   }
 
   @Test
-  void testSessionConnectionMapping() throws Exception {
+  void testSessionIsForgottenWhenItsEngineOrChannelCloses() throws Exception {
     SSLEngine engine = new DummySSLEngine();
+    Object channel = new Object();
     Connection conn =
         new Connection(
             InetAddress.getByName("127.0.0.1"), 1234, InetAddress.getByName("1.2.3.4"), 5678);
 
-    assertNull(SSLStorage.getConnectionForSession(engine));
-    SSLStorage.setConnectionForSession(engine, conn);
-    assertEquals(conn, SSLStorage.getConnectionForSession(engine));
+    assertNull(SSLStorage.getSession(engine));
+    SessionState session = SSLStorage.newSession(engine);
+    assertSame(session, SSLStorage.getSession(engine));
+    SSLStorage.forgetSession(engine);
+    assertNull(SSLStorage.getSession(engine));
+
+    session = SSLStorage.newSession(engine);
+    SSLStorage.trackChannel(channel, conn);
+    SSLStorage.setConnectionForBuf("bufZ", conn);
+    SSLStorage.bind(session, conn);
+    assertSame(conn, session.connection);
+    assertTrue(conn.bound);
+    assertNull(SSLStorage.getConnectionForBuf("bufZ"), "a bound connection needs no buffer key");
+
+    SSLStorage.forgetChannel(channel);
+    assertNull(SSLStorage.getChannel(channel));
+    assertNull(SSLStorage.getSession(engine));
   }
 
   @Test
@@ -200,32 +215,19 @@ class SSLStorageTest {
     SSLStorage.setConnectionForBuf(bufKey, conn);
     assertEquals(conn, SSLStorage.getConnectionForBuf(bufKey));
     assertEquals(bufKey, conn.getBufferKey());
-  }
-
-  @Test
-  void testActiveConnectionTracking() throws Exception {
-    Connection conn =
-        new Connection(
-            InetAddress.getByName("127.0.0.3"), 1111, InetAddress.getByName("8.8.8.8"), 2222);
-
-    assertTrue(SSLStorage.connectionUntracked(conn));
-    SSLStorage.setConnectionForBuf("bufX", conn);
-    assertFalse(SSLStorage.connectionUntracked(conn));
-    assertEquals(conn, SSLStorage.getActiveConnection(conn));
-  }
-
-  @Test
-  void testCleanupConnectionBufMapping() throws Exception {
-    String bufKey = "bufY";
-    Connection conn =
-        new Connection(
-            InetAddress.getByName("127.0.0.4"), 3333, InetAddress.getByName("9.9.9.9"), 4444);
-
-    SSLStorage.setConnectionForBuf(bufKey, conn);
-    assertEquals(conn, SSLStorage.getConnectionForBuf(bufKey));
     SSLStorage.cleanupConnectionBufMapping(conn);
     assertNull(SSLStorage.getConnectionForBuf(bufKey));
-    assertNull(SSLStorage.getActiveConnection(conn));
+  }
+
+  @Test
+  void testSessionsAndChannelsAreBounded() throws Exception {
+    InetAddress address = InetAddress.getByName("127.0.0.5");
+    for (int i = 0; i < 12_000; i++) {
+      SSLStorage.newSession(new DummySSLEngine());
+      SSLStorage.trackChannel(new Object(), new Connection(address, i, address, 9093));
+    }
+    assertEquals(10_000, SSLStorage.sessionCount());
+    assertEquals(10_000, SSLStorage.channelCount());
   }
 
   @Test

@@ -75,7 +75,18 @@ public class CappedConcurrentHashMap<K, V> {
     return map.get(key);
   }
 
-  int size() {
+  public boolean isEmpty() {
+    return map.isEmpty();
+  }
+
+  public void clear() {
+    map.clear();
+    for (int i = 0; i < ring.length(); i++) {
+      ring.set(i, null);
+    }
+  }
+
+  public int size() {
     return map.size();
   }
 

@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -67,6 +68,7 @@ type JavaInjector struct {
 	currentAttachID  int64
 	mu               sync.Mutex
 	newAttacher      func(*slog.Logger, int64, func(int64, func() error) error) jvmAttacher
+	heartbeats       heartbeats
 }
 
 type jvmAttacher interface {
@@ -219,6 +221,7 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 		return err
 	}
 
+	started := time.Now()
 	agentOpts := i.attachOpts(target.RuntimeMetricsEnabled)
 	attachID := i.nextAttachID()
 
@@ -284,6 +287,12 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 				return
 			}
 
+			if path, err := i.heartbeatPath(target); err != nil {
+				i.log.Warn("cannot locate the Java agent heartbeat, the agent will stay idle", "pid", target.Pid, "error", err)
+			} else {
+				i.heartbeats.watch(i.log, target, path)
+			}
+
 			i.log.Info("OpenTelemetry eBPF Java Agent already loaded, not reloading")
 			resultChan <- result{attached: false}
 			return
@@ -321,11 +330,18 @@ func (i *JavaInjector) NewExecutable(ctx context.Context, target InjectionTarget
 			return
 		}
 
-		if err = i.attachJDKAgent(ctx, attacher, target.Process, target.Pid, agentPath, agentOpts); err != nil {
+		// Before the attach: a JVM can load the agent and answer after the attach timeout.
+		heartbeatPath := filepath.Join(filepath.Dir(agentPath), HeartbeatFileName)
+		i.heartbeats.watch(i.log, target, heartbeatPath)
+
+		loadStarted := time.Now()
+		if err = i.attachJDKAgent(ctx, attacher, target.Process, target.Pid, agentPath, withHeartbeatOpt(agentOpts, heartbeatPath)); err != nil {
 			i.log.Error("couldn't attach OpenTelemetry eBPF Java Agent", "pid", target.Pid, "path", agentPath, "error", err)
 			resultChan <- result{err: err}
 			return
 		}
+		i.log.Info("OpenTelemetry eBPF Java Agent loaded", "pid", target.Pid,
+			"load", time.Since(loadStarted).Round(time.Millisecond), "total", time.Since(started).Round(time.Millisecond))
 
 		resultChan <- result{attached: true}
 	}()

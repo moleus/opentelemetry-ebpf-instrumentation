@@ -153,6 +153,29 @@ The version is stored in
 compatibility between OBI and the Java agent. Do not increment it for compatible changes, such
 as new instrumentation or bug fixes.
 
+### 5. What the agent costs the application
+
+The agent runs on the I/O threads of the application, so its cost is bounded by construction:
+
+- **Payload packets come from a fixed pool.** `PacketPool` allocates its native buffers once, when
+  the agent loads: one 16 KiB packet per slot, at least 64 slots, about 1 MiB. A TLS record is
+  copied straight from the application's buffer into a pooled packet and handed to `ioctl`. No
+  direct buffer and no intermediate array is allocated per record. A send that finds every packet
+  in use is dropped.
+- **A connection is matched once.** Buffer keys and kept plaintext exist only until the
+  `SSLEngine` of a connection and its `SocketChannel` have been matched. After that a socket read
+  or write costs one map lookup, and `SSLEngine.wrap` reports the plaintext itself when the same
+  thread encrypts and writes. An engine whose records no tracked socket carries, and a socket no
+  engine decrypts, stop being tracked after a fixed number of attempts.
+- **State follows open connections.** Sessions and channels are forgotten when the engine or the
+  channel closes. The plaintext that waits for a socket write is limited to 256 records.
+- **The agent goes idle without OBI.** A loaded agent cannot be unloaded, and its `ioctl` returns
+  the same error with and without OBI. OBI therefore refreshes the modification time of
+  `obi-java-agent.alive`, next to the agent JAR, every 5 seconds while it instruments the process,
+  and passes the path in the `heartbeat` agent option. When the file is older than 30 seconds the
+  agent stops capturing, stops reporting thread context and drops its state. It resumes when an
+  OBI refreshes the file again. An agent started without the `heartbeat` option is always active.
+
 ### HTTP/1.1 propagation control packets
 
 With OBI header propagation enabled, Java 11+ HTTPS HTTP/1.1

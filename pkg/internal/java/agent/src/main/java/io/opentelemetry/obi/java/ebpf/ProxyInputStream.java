@@ -5,7 +5,6 @@
 
 package io.opentelemetry.obi.java.ebpf;
 
-import io.opentelemetry.obi.java.Agent;
 import io.opentelemetry.obi.java.instrumentations.data.SSLStorage;
 import java.io.IOException;
 import java.io.InputStream;
@@ -65,14 +64,7 @@ public class ProxyInputStream extends InputStream {
   }
 
   void forwardRead(byte[] b, int off, int len) {
-    NativeMemory p = new NativeMemory(IOCTLPacket.packetPrefixSize + len);
-    writeReadPacket(p, socket, b, off, len);
-    Agent.NativeLib.ioctl(0, Agent.IOCTL_CMD, p.getAddress());
-  }
-
-  static int writeReadPacket(NativeMemory p, Socket socket, byte[] b, int off, int len) {
-    int wOff = IOCTLPacket.writePacketPrefix(p, 0, OperationType.RECEIVE, socket, len);
-    return IOCTLPacket.writePacketBuffer(p, wOff, b, off, len);
+    PacketPool.send(OperationType.RECEIVE, socket, b, off, len);
   }
 
   @Override

@@ -5,30 +5,31 @@
 
 package io.opentelemetry.obi.java.instrumentations.data;
 
+import io.opentelemetry.obi.java.ebpf.Heartbeat;
 import io.opentelemetry.obi.java.instrumentations.util.CappedConcurrentHashMap;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
+import java.util.Iterator;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.net.ssl.SSLEngine;
 
 public class SSLStorage {
-  public static Method bootExtractMethod = null;
-  public static Field bootNettyConnectionField = null;
+  public static Field bootNettyContextField = null;
 
   public static boolean debugOn = false;
 
   public static Field bootDebugOn = null;
 
   private static final int MAX_CONCURRENT = 10_000;
-  private static final CappedConcurrentHashMap<SSLEngine, Connection> sslConnections =
-      new CappedConcurrentHashMap<>(MAX_CONCURRENT);
+  private static final int MAX_PENDING_PLAINTEXT = 256;
+  private static final int MAX_PENDING_READS = 1024;
+
+  private static final ConcurrentHashMap<SSLEngine, SessionState> sessions =
+      new ConcurrentHashMap<>();
+  private static final ConcurrentHashMap<Object, Connection> channels = new ConcurrentHashMap<>();
   private static final CappedConcurrentHashMap<String, BytesWithLen> bufToBuf =
-      new CappedConcurrentHashMap<>(MAX_CONCURRENT);
-
+      new CappedConcurrentHashMap<>(MAX_PENDING_PLAINTEXT);
   private static final CappedConcurrentHashMap<String, Connection> bufConn =
-      new CappedConcurrentHashMap<>(MAX_CONCURRENT);
-
-  private static final CappedConcurrentHashMap<Connection, Connection> activeConnections =
-      new CappedConcurrentHashMap<>(MAX_CONCURRENT);
+      new CappedConcurrentHashMap<>(MAX_PENDING_READS);
 
   private static final CappedConcurrentHashMap<Integer, Long> tasks =
       new CappedConcurrentHashMap<>(MAX_CONCURRENT);
@@ -44,9 +45,8 @@ public class SSLStorage {
 
   public static final long NO_JDK_HTTP_CLIENT_CONTEXT = Long.MIN_VALUE;
 
-  public static final ThreadLocal<BytesWithLen> unencrypted = new ThreadLocal<>();
-
-  public static final ThreadLocal<Object> nettyConnection = new ThreadLocal<>();
+  // The ChannelHandlerContext of the Netty SslHandler call running on this thread.
+  public static final ThreadLocal<Object> nettyContext = new ThreadLocal<>();
 
   private static final ThreadLocal<Long> jdkHttpClientContext = new ThreadLocal<>();
 
@@ -86,35 +86,110 @@ public class SSLStorage {
     sslSocketWrite.remove();
   }
 
-  public static Connection getConnectionForSession(SSLEngine session) {
-    return sslConnections.get(session);
+  // Entries leave on close; the limit covers a close the agent did not see.
+  private static <K, V> void putBounded(ConcurrentHashMap<K, V> map, K key, V value) {
+    if (map.size() >= MAX_CONCURRENT) {
+      Iterator<K> keys = map.keySet().iterator();
+      if (keys.hasNext()) {
+        keys.next();
+        keys.remove();
+      }
+    }
+    map.put(key, value);
   }
 
-  public static void setConnectionForSession(SSLEngine session, Connection c) {
-    sslConnections.put(session, c);
+  public static SessionState getSession(SSLEngine engine) {
+    return sessions.get(engine);
+  }
+
+  public static SessionState newSession(SSLEngine engine) {
+    SessionState session = new SessionState(engine);
+    putBounded(sessions, engine, session);
+    return session;
+  }
+
+  public static void forgetSession(SSLEngine engine) {
+    SessionState session = sessions.remove(engine);
+    if (session == null) {
+      return;
+    }
+    // The socket may carry another engine later: let it be matched again.
+    Connection c = session.connection;
+    if (c != null && c.session == session) {
+      c.session = null;
+      c.bound = false;
+      c.inlineSend = false;
+      c.unboundReads = 0;
+    }
+  }
+
+  public static void bind(SessionState session, Connection c) {
+    session.connection = c;
+    c.session = session;
+    c.bound = true;
+    String key = c.getBufferKey();
+    if (key != null) {
+      bufConn.remove(key);
+    }
+  }
+
+  public static Connection getChannel(Object channel) {
+    return channels.get(channel);
+  }
+
+  public static void trackChannel(Object channel, Connection c) {
+    putBounded(channels, channel, c);
+  }
+
+  public static void forgetChannel(Object channel) {
+    Connection c = channels.remove(channel);
+    if (c == null) {
+      return;
+    }
+    cleanupConnectionBufMapping(c);
+    SessionState session = c.session;
+    if (session != null) {
+      sessions.remove(session.engine);
+    }
   }
 
   public static Connection getConnectionForBuf(String buf) {
     return bufConn.get(buf);
   }
 
-  public static boolean connectionUntracked(Connection c) {
-    return activeConnections.get(c) == null;
-  }
-
-  public static Connection getActiveConnection(Connection c) {
-    return activeConnections.get(c);
-  }
-
   public static void setConnectionForBuf(String buf, Connection c) {
     c.setBufferKey(buf);
     bufConn.put(buf, c);
-    activeConnections.put(c, c);
   }
 
   public static void cleanupConnectionBufMapping(Connection c) {
-    bufConn.remove(c.getBufferKey());
-    activeConnections.remove(c);
+    String key = c.getBufferKey();
+    if (key != null) {
+      bufConn.remove(key);
+    }
+  }
+
+  public static boolean hasUnencryptedBuffers() {
+    return !bufToBuf.isEmpty();
+  }
+
+  public static void reset() {
+    sessions.clear();
+    channels.clear();
+    bufToBuf.clear();
+    bufConn.clear();
+  }
+
+  static int unencryptedBufferCount() {
+    return bufToBuf.size();
+  }
+
+  static int sessionCount() {
+    return sessions.size();
+  }
+
+  static int channelCount() {
+    return channels.size();
   }
 
   public static void setBufferMapping(String encrypted, BytesWithLen plain) {
@@ -140,35 +215,18 @@ public class SSLStorage {
   // on the boot class loader. Since we use multiple class loaders, we need to be able to find a
   // specific version
   // of the class.
-  public static Method getBootExtractMethod() {
-    if (bootExtractMethod == null) {
-      try {
-        Class<?> extractorClass =
-            Class.forName(
-                "io.opentelemetry.obi.java.instrumentations.util.NettyChannelExtractor",
-                true,
-                null); // null for bootstrap loader
-        bootExtractMethod =
-            extractorClass.getMethod("extractConnectionFromChannelHandlerContext", Object.class);
-      } catch (Exception x) {
-        System.err.println("[SSLStorage] Failed to get boot extract method " + x);
-      }
-    }
-    return bootExtractMethod;
-  }
-
-  public static Field getBootNettyConnectionField() {
-    if (bootNettyConnectionField == null) {
+  public static Field getBootNettyContextField() {
+    if (bootNettyContextField == null) {
       try {
         Class<?> sslStorageClass =
             Class.forName("io.opentelemetry.obi.java.instrumentations.data.SSLStorage", true, null);
-        bootNettyConnectionField = sslStorageClass.getDeclaredField("nettyConnection");
+        bootNettyContextField = sslStorageClass.getDeclaredField("nettyContext");
       } catch (Exception x) {
-        System.err.println("[SSLStorage] Failed to get boot netty connection field " + x);
+        System.err.println("[SSLStorage] Failed to get boot netty context field " + x);
       }
     }
 
-    return bootNettyConnectionField;
+    return bootNettyContextField;
   }
 
   public static Field getBootDebugOn() {
@@ -200,7 +258,7 @@ public class SSLStorage {
   }
 
   public static void trackTask(long threadId, Object task) {
-    if (task == null) {
+    if (task == null || !Heartbeat.alive()) {
       return;
     }
     int taskId = System.identityHashCode(task);

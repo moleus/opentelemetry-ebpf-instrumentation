@@ -27,6 +27,9 @@ public class ThreadInfo {
   }
 
   public static void sendParentThreadContext(long parentId) {
+    if (!Heartbeat.alive()) {
+      return;
+    }
     Agent.NativeLib.sendThreadContext(Agent.IOCTL_CMD, OperationType.THREAD.code, parentId);
   }
 
@@ -96,7 +99,7 @@ public class ThreadInfo {
   }
 
   private static void emitVtOp(OperationType op, long value) {
-    if (!vtEmitPoolReady) {
+    if (!vtEmitPoolReady || !Heartbeat.alive()) {
       return;
     }
     final int start = (int) Thread.currentThread().getId() & (VT_POOL_SIZE - 1);

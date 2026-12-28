@@ -36,39 +36,32 @@ public class NettySSLHandlerInst {
 
   public static final class UnwrapAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
-    public static void unwrap(@Advice.Argument(0) final Object ctx) {
+    public static Object unwrap(@Advice.Argument(0) final Object ctx) {
       try {
-        if (SSLStorage.getBootDebugOn().get(null).equals(true)) {
-          System.err.println("[NettySSLHandlerInst] Netty SSL handler unwrap");
-        }
-        if (ctx == null) {
-          return;
-        }
-
-        Object c =
-            SSLStorage.getBootExtractMethod()
-                .invoke(null, ctx); // static method, so null as instance
-
         @SuppressWarnings("unchecked")
         ThreadLocal<Object> threadLocal =
             (ThreadLocal<Object>)
-                SSLStorage.getBootNettyConnectionField()
+                SSLStorage.getBootNettyContextField()
                     .get(null); // static field, so null as instance
-        threadLocal.set(c);
+        Object outer = threadLocal.get();
+        threadLocal.set(ctx);
+        return outer;
       } catch (Exception x) {
         System.err.println("[NettySSLHandlerInst] Failed unwrap enter: " + x.getMessage());
       }
+      return null;
     }
 
-    @Advice.OnMethodExit(suppress = Throwable.class)
-    public static void unwrap() {
+    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
+    public static void exit(@Advice.Enter Object outer) {
       try {
         @SuppressWarnings("unchecked")
         ThreadLocal<Object> threadLocal =
             (ThreadLocal<Object>)
-                SSLStorage.getBootNettyConnectionField()
+                SSLStorage.getBootNettyContextField()
                     .get(null); // static field, so null as instance
-        threadLocal.remove();
+        // Not remove(): the next call on this thread would allocate the entry again.
+        threadLocal.set(outer);
       } catch (Exception x) {
         System.err.println("[NettySSLHandlerInst] Failed unwrap exit: " + x.getMessage());
       }
@@ -77,40 +70,31 @@ public class NettySSLHandlerInst {
 
   public static final class WrapAdvice {
     @Advice.OnMethodEnter(suppress = Throwable.class)
-    public static void wrap(@Advice.Argument(0) final Object ctx) {
+    public static Object wrap(@Advice.Argument(0) final Object ctx) {
       try {
-        if (SSLStorage.getBootDebugOn().get(null).equals(true)) {
-          System.err.println("[NettySSLHandlerInst] Netty SSL handler wrap");
-        }
-
-        if (ctx == null) {
-          return;
-        }
-
-        Object c =
-            SSLStorage.getBootExtractMethod()
-                .invoke(null, ctx); // static method, so null as instance
-
         @SuppressWarnings("unchecked")
         ThreadLocal<Object> threadLocal =
             (ThreadLocal<Object>)
-                SSLStorage.getBootNettyConnectionField()
+                SSLStorage.getBootNettyContextField()
                     .get(null); // static field, so null as instance
-        threadLocal.set(c);
+        Object outer = threadLocal.get();
+        threadLocal.set(ctx);
+        return outer;
       } catch (Exception x) {
         System.err.println("[NettySSLHandlerInst] Failed wrap enter: " + x.getMessage());
       }
+      return null;
     }
 
-    @Advice.OnMethodExit(suppress = Throwable.class)
-    public static void wrap() {
+    @Advice.OnMethodExit(onThrowable = Throwable.class, suppress = Throwable.class)
+    public static void exit(@Advice.Enter Object outer) {
       try {
         @SuppressWarnings("unchecked")
         ThreadLocal<Object> threadLocal =
             (ThreadLocal<Object>)
-                SSLStorage.getBootNettyConnectionField()
+                SSLStorage.getBootNettyContextField()
                     .get(null); // static field, so null as instance
-        threadLocal.remove();
+        threadLocal.set(outer);
       } catch (Exception x) {
         System.err.println("[NettySSLHandlerInst] Failed wrap exit: " + x.getMessage());
       }

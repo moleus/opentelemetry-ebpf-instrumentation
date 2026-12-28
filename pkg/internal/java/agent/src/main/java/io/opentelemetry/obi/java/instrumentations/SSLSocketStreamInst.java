@@ -5,10 +5,8 @@
 
 package io.opentelemetry.obi.java.instrumentations;
 
-import io.opentelemetry.obi.java.Agent;
-import io.opentelemetry.obi.java.ebpf.IOCTLPacket;
-import io.opentelemetry.obi.java.ebpf.NativeMemory;
 import io.opentelemetry.obi.java.ebpf.OperationType;
+import io.opentelemetry.obi.java.ebpf.PacketPool;
 import io.opentelemetry.obi.java.instrumentations.data.ApacheHttpClientPropagation;
 import io.opentelemetry.obi.java.instrumentations.data.SSLStorage;
 import java.io.InputStream;
@@ -108,10 +106,7 @@ public class SSLSocketStreamInst {
         }
         if (socket != null) {
           try {
-            NativeMemory p = new NativeMemory(IOCTLPacket.packetPrefixSize + len);
-            int wOff = IOCTLPacket.writePacketPrefix(p, 0, OperationType.RECEIVE, socket, len);
-            IOCTLPacket.writePacketBuffer(p, wOff, b, 0, len);
-            Agent.NativeLib.ioctl(0, Agent.IOCTL_CMD, p.getAddress());
+            PacketPool.send(OperationType.RECEIVE, socket, b, 0, len);
           } catch (Throwable t) {
             if (SSLStorage.debugOn) {
               System.err.println("[SSLSocketStreamInst] Error in read advice: " + t.getMessage());
@@ -145,11 +140,7 @@ public class SSLSocketStreamInst {
         }
         if (socket != null) {
           try {
-            NativeMemory p = new NativeMemory(IOCTLPacket.packetPrefixSize + bytesRead);
-            int wOff =
-                IOCTLPacket.writePacketPrefix(p, 0, OperationType.RECEIVE, socket, bytesRead);
-            IOCTLPacket.writePacketBuffer(p, wOff, b, off, bytesRead);
-            Agent.NativeLib.ioctl(0, Agent.IOCTL_CMD, p.getAddress());
+            PacketPool.send(OperationType.RECEIVE, socket, b, off, bytesRead);
           } catch (Throwable t) {
             if (SSLStorage.debugOn) {
               System.err.println("[SSLSocketStreamInst] Error in read advice: " + t.getMessage());
@@ -184,11 +175,7 @@ public class SSLSocketStreamInst {
           try {
             byte[] injected = ApacheHttpClientPropagation.inject(b, 0, b.length, socket);
             byte[] written = injected == null ? b : injected;
-            NativeMemory p = new NativeMemory(IOCTLPacket.packetPrefixSize + written.length);
-            int wOff =
-                IOCTLPacket.writePacketPrefix(p, 0, OperationType.SEND, socket, written.length);
-            IOCTLPacket.writePacketBuffer(p, wOff, written);
-            Agent.NativeLib.ioctl(0, Agent.IOCTL_CMD, p.getAddress());
+            PacketPool.send(OperationType.SEND, socket, written, 0, written.length);
             b = written;
           } catch (Throwable t) {
             if (SSLStorage.debugOn) {
@@ -236,11 +223,7 @@ public class SSLSocketStreamInst {
             byte[] written = injected == null ? b : injected;
             int writtenOffset = injected == null ? off : 0;
             int writtenLength = injected == null ? len : injected.length;
-            NativeMemory p = new NativeMemory(IOCTLPacket.packetPrefixSize + writtenLength);
-            int wOff =
-                IOCTLPacket.writePacketPrefix(p, 0, OperationType.SEND, socket, writtenLength);
-            IOCTLPacket.writePacketBuffer(p, wOff, written, writtenOffset, writtenLength);
-            Agent.NativeLib.ioctl(0, Agent.IOCTL_CMD, p.getAddress());
+            PacketPool.send(OperationType.SEND, socket, written, writtenOffset, writtenLength);
             b = written;
             off = writtenOffset;
             len = writtenLength;

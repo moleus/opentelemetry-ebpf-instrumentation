@@ -49,7 +49,11 @@ and protocol details.
   Java 8 constant-pool corruption bug (JDK-8145964). Preserve these constraints
   when changing matchers or advice.
 - Keep hot-path work and retained state bounded. Use bounded storage for
-  correlation data and clean up thread-local state where its scope ends. The
+  correlation data and clean up thread-local state where its scope ends. TLS
+  payloads go through `PacketPool`: do not allocate a direct buffer or copy a
+  record into a new array per I/O call, and release per-connection state when
+  the engine or channel closes. Check `Heartbeat.alive()` before doing work
+  that only OBI can use. The
   virtual-thread mount/unmount path is especially sensitive: it uses
   preallocated native buffers and lock-free slot claims; do not allocate,
   block, or lazily initialize classes there. If a buffer is unavailable, the

@@ -79,6 +79,20 @@ public class NativeMemory {
     ((java.nio.Buffer) buffer).position(oldPosition);
   }
 
+  public void write(int offset, ByteBuffer src, int position, int length) {
+    if (src.hasArray()) {
+      write(offset, src.array(), src.arrayOffset() + position, length);
+      return;
+    }
+    ByteBuffer view = src.duplicate();
+    ((java.nio.Buffer) view).limit(position + length);
+    ((java.nio.Buffer) view).position(position);
+    int oldPosition = ((java.nio.Buffer) buffer).position();
+    ((java.nio.Buffer) buffer).position(offset);
+    buffer.put(view);
+    ((java.nio.Buffer) buffer).position(oldPosition);
+  }
+
   public ByteBuffer getBuffer() {
     return buffer;
   }
