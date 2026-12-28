@@ -9,6 +9,9 @@ cases = [  # name, attributes in, name out, attributes out
  ("/a/b?token=1&x=2 y", {}, "/a/b", {}),
  ("SELECT * FROM t WHERE id = ?; COMMIT", {}, "SELECT * FROM t WHERE id = ?; COMMIT", {}),
  ("lookup user?", {}, "lookup user?", {}),
+ ("HTTP GET /a?x=1", {}, "HTTP GET /a", {}),
+ ("fetch https://api.example.com/v1/a?email=jane.doe@example.com now", {}, "fetch https://api.example.com/v1/a", {}),
+ ("orders process", {"messaging.client.id": "orders-1", "http.route": "/v1/{id}", "url.template": "/v1/*", "client.address": "caller.shop"}, "orders process", {"messaging.client.id": "orders-1", "http.route": "/v1/{id}", "url.template": "/v1/*", "client.address": "caller.shop"}),
  ("GET /x", {"http.url": "http://svc/x?a=1#f", "http.target": "/x?a=1"}, "GET /x", {"http.url": "http://svc/x", "http.target": "/x"}),
 ]
 def enc(v): return {"intValue": str(v)} if isinstance(v, int) else {"arrayValue": {"values": [enc(x) for x in v]}} if isinstance(v, list) else {"stringValue": v}
