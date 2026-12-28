@@ -4,6 +4,11 @@ cases = [  # name, attributes in, name out, attributes out
  ("GET /login.html;jsessionid=ABC123", {"url.path": "/login.html;TCSESSIONID=ABC123"}, "GET /login.html", {"url.path": "/login.html"}),
  ("GET /u/jane@example.com", {"url.path": "/u/jane%40example.com/orders", "http.route": "/u/jane+x@mail.example.co.uk"}, "GET /u/<email>", {"url.path": "/u/<email>/orders", "http.route": "/u/<email>"}),
  ("orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"]}, "orders process", {"messaging.destination.name": "team.orders-v1", "server.address": "db.example.com", "server.port": 443, "http.response.status_code": 200, "url.full": "http://svc:8080/healthy", "http.request.header.host": ["svc.example.com"]}),
+ ("GET /a?email=jane", {}, "GET /a", {}),
+ ("GET http://svc:8080/a;jsessionid=1", {}, "GET http://svc:8080/a", {}),
+ ("/a/b?token=1&x=2 y", {}, "/a/b", {}),
+ ("SELECT * FROM t WHERE id = ?; COMMIT", {}, "SELECT * FROM t WHERE id = ?; COMMIT", {}),
+ ("lookup user?", {}, "lookup user?", {}),
  ("GET /x", {"http.url": "http://svc/x?a=1#f", "http.target": "/x?a=1"}, "GET /x", {"http.url": "http://svc/x", "http.target": "/x"}),
 ]
 def enc(v): return {"intValue": str(v)} if isinstance(v, int) else {"arrayValue": {"values": [enc(x) for x in v]}} if isinstance(v, list) else {"stringValue": v}

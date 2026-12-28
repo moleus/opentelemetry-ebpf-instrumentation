@@ -13,7 +13,7 @@ processors:
           - 'replace_pattern(span.attributes["url.path"], "[?#;].*$", "")'
           - 'replace_pattern(span.attributes["http.url"], "[?#;].*$", "")'
           - 'replace_pattern(span.attributes["http.target"], "[?#;].*$", "")'
-          - 'replace_pattern(span.name, "[?;].*$", "")'
+          - 'replace_pattern(span.name, "^((?:[A-Z]+ )?(?:https?:/)?/[^?; ]*)[?;].*$", "$$1")'
           - 'replace_all_patterns(span.attributes, "value", "[A-Za-z0-9._+-]+(@|%40)([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}", "<email>")'
           - 'replace_pattern(span.name, "[A-Za-z0-9._+-]+(@|%40)([A-Za-z0-9-]+\\.)+[A-Za-z]{2,}", "<email>")'
 
