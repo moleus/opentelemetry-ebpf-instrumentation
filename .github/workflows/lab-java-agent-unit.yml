@@ -58,3 +58,29 @@ jobs:
                       print(f"FAILED {suite.get('name')}.{case.get('name')}\n{(bad.text or '')[:1500]}\n")
           print(f"tests={total} failed={failed}")
           PY
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ref
+        run: echo "sha=$(cat lab/javaagent/unit-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/generate-bpf
+        with:
+          artifact-name: lab-bpf-generated-${{ github.run_id }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Injector and discovery
+        run: |
+          go vet ./pkg/internal/java/ ./pkg/appolly/discover/
+          go test -count=1 ./pkg/internal/java/
+          go test -count=1 -run 'Inject|Java|Queue' ./pkg/appolly/discover/
