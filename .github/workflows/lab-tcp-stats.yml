@@ -23,4 +23,4 @@ jobs:
       - run: |
           (sudo apt-get update -qq; sudo apt-get install -y -qq dnsmasq-base "linux-tools-$(uname -r)") >/dev/null 2>&1 || true
           sudo sysctl -w kernel.bpf_stats_enabled=1
-          sudo -E python3 lab/tcpstats/run.py
+          sudo env VARIANT="$VARIANT" IMAGE="$IMAGE" python3 -u lab/tcpstats/run.py
