@@ -254,7 +254,7 @@ def window(name, variant, pid, sampler):
         r = subprocess.run(["docker", "logs", "--tail", "400", "server"], capture_output=True, text=True)
         f.write(r.stdout + r.stderr)
     res = {
-        "variant": variant, "app": APP, "agent_loaded": loaded, "t0": t0, "t1": t1,
+        "variant": variant, "app": APP, "heap": HEAP, "agent_loaded": loaded, "t0": t0, "t1": t1,
         "rss_mb_mean": round(sum(r["rss"] for r in samples) / len(samples), 1),
         "rss_mb_max": round(max(r["rss"] for r in samples), 1),
         "cpu_user_cores": round((u1 - u0) / (t1 - t0), 3),
@@ -322,6 +322,7 @@ sasl.mechanism=PLAIN
 sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required username="app" password="lab-app";
 ssl.truststore.type=PEM
 ssl.truststore.location=/certs/ca.pem
+metadata.max.age.ms=10000
 """)
 
 

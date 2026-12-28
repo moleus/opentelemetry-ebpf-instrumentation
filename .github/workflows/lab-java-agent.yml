@@ -21,13 +21,17 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "B,A", window: "60"}
-          - {app: opensearch, rep: 1, variants: "B,A", window: "60"}
+          - {app: kafka, rep: 1, variants: "A,B,D", window: "180", heap: "1g"}
+          - {app: kafka, rep: 2, variants: "D,A,B", window: "180", heap: "1g"}
+          - {app: opensearch, rep: 1, variants: "A,B,D", window: "180", heap: "2g"}
+          - {app: opensearch, rep: 2, variants: "D,A,B", window: "180", heap: "2g"}
+          - {app: opensearch, rep: heap4g, variants: "B,A", window: "180", heap: "4g"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
       VARIANTS: ${{ matrix.variants }}
       WINDOW: ${{ matrix.window }}
+      HEAP: ${{ matrix.heap }}
       KAFKA_IMAGE: apache/kafka:4.3.0
       OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
