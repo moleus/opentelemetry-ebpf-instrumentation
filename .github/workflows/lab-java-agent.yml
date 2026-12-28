@@ -15,27 +15,24 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
         include:
-          - {app: kafka, rep: 1, variants: "A,B,D", window: "180", heap: "1g"}
-          - {app: kafka, rep: 2, variants: "D,A,B", window: "180", heap: "1g"}
-          - {app: opensearch, rep: 1, variants: "A,B,D", window: "180", heap: "2g"}
-          - {app: opensearch, rep: 2, variants: "D,A,B", window: "180", heap: "2g"}
-          - {app: opensearch, rep: heap4g, variants: "B,A", window: "180", heap: "4g"}
+          - {app: executors, rep: smoke, variants: "A,B", window: "180", heap: "1g", cycles: "1"}
     name: ${{ matrix.app }}-${{ matrix.rep }}
     env:
       APP: ${{ matrix.app }}
       VARIANTS: ${{ matrix.variants }}
       WINDOW: ${{ matrix.window }}
       HEAP: ${{ matrix.heap }}
+      EXEC_CYCLES: ${{ matrix.cycles || '5' }}
       KAFKA_IMAGE: apache/kafka:4.3.0
       OS_IMAGE: public.ecr.aws/opensearchproject/opensearch:3.9.0
       IMAGE_BASE: ghcr.io/moleus/obi-agent:c289b9502
-      IMAGE_PATCH: ""
+      IMAGE_PATCH: ghcr.io/moleus/obi-agent:9d5564a86
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +44,7 @@ jobs:
       - name: Images
         run: |
           for i in "$IMAGE_BASE" "$IMAGE_PATCH"; do [ -z "$i" ] || docker pull -q "$i" & done
-          if [ "$APP" = kafka ]; then docker pull -q "$KAFKA_IMAGE"; else docker pull -q "$OS_IMAGE"; fi
+          if [ "$APP" = opensearch ]; then docker pull -q "$OS_IMAGE"; else docker pull -q "$KAFKA_IMAGE"; fi
           wait
       - name: Measure
         run: python3 -u lab/javaagent/run.py
