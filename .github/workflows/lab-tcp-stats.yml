@@ -1,0 +1,26 @@
+# Lab: what the TCP statistics and the DNS metric show on a slow lossy link, and what they cost.
+name: lab-tcp-stats
+on:
+  push:
+    branches: ['lab-tcp-stats']
+    paths: ['lab/tcpstats/**', '.github/workflows/lab-tcp-stats.yml']
+permissions:
+  contents: read
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [min, conn, rtt, io, dns]
+    env:
+      IMAGE: ghcr.io/moleus/obi-agent:bb5a15182
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: |
+          (sudo apt-get update -qq; sudo apt-get install -y -qq dnsmasq-base "linux-tools-$(uname -r)") >/dev/null 2>&1 || true
+          sudo sysctl -w kernel.bpf_stats_enabled=1
+          sudo -E python3 lab/tcpstats/run.py
