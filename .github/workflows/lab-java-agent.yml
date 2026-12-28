@@ -3,7 +3,7 @@ name: lab-java-agent
 on:
   push:
     branches: ['lab-java-agent']
-    paths: ['lab/javaagent/**', '.github/workflows/lab-java-agent.yml']
+    paths: ['lab/javaagent/run.py', 'lab/javaagent/osload.py', '.github/workflows/lab-java-agent.yml']
 
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - name: Machine
         run: |
-          uname -r; nproc; free -m; lscpu | grep 'Model name'
+          uname -r; nproc; free -m; lscpu | sed -n '/Model name/p'
           sudo sysctl -w vm.max_map_count=262144
       - name: Images
         run: |

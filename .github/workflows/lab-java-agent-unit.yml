@@ -1,0 +1,60 @@
+# Lab: format and unit-test the Java agent of the commit named in lab/javaagent/unit-ref.
+name: lab-java-agent-unit
+on:
+  push:
+    branches: ['lab-java-agent']
+    paths: ['lab/javaagent/unit-ref', '.github/workflows/lab-java-agent-unit.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-java-agent-unit
+  cancel-in-progress: true
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ref
+        run: echo "sha=$(cat lab/javaagent/unit-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - name: Format
+        run: |
+          image=$(awk '$1=="FROM" && $4=="javaagent-builder" {print $2}' Dockerfile)
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle -v "$PWD/pkg/internal/java:/build" -w /build "$image" \
+            gradle spotlessApply --no-daemon -q
+          git diff > /tmp/format.patch
+          git diff --stat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: format-patch
+          path: /tmp/format.patch
+      - name: Unit tests
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e GRADLE_USER_HOME=/tmp/gradle -v "$PWD/pkg/internal/java:/build" -w /build "$IMAGE" \
+            gradle :agent:compileJava :agent:test --no-daemon --console=plain
+      - name: Test report
+        if: always()
+        run: |
+          cd pkg/internal/java/agent/build/test-results/test 2>/dev/null || exit 0
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          total = failed = 0
+          for f in sorted(glob.glob("*.xml")):
+              suite = ET.parse(f).getroot()
+              total += int(suite.get("tests"))
+              for case in suite.findall("testcase"):
+                  for bad in case.findall("failure") + case.findall("error"):
+                      failed += 1
+                      print(f"FAILED {suite.get('name')}.{case.get('name')}\n{(bad.text or '')[:1500]}\n")
+          print(f"tests={total} failed={failed}")
+          PY
