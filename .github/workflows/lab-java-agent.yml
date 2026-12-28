@@ -52,7 +52,11 @@ jobs:
       - name: Images
         run: |
           for i in "$IMAGE_BASE" "$IMAGE_PATCH"; do [ -z "$i" ] || docker pull -q "$i" & done
-          if [ "$APP" = opensearch ]; then docker pull -q "$OS_IMAGE"; else docker pull -q "$KAFKA_IMAGE"; fi
+          if [ "$APP" = opensearch ]; then
+            docker pull -q "$OS_IMAGE" || { docker pull -q "opensearchproject/opensearch:${OS_IMAGE##*:}" && docker tag "opensearchproject/opensearch:${OS_IMAGE##*:}" "$OS_IMAGE"; }
+          else
+            docker pull -q "$KAFKA_IMAGE"
+          fi
           wait
       - name: Measure
         run: python3 -u lab/javaagent/run.py

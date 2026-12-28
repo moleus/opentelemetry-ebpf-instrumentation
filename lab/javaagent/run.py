@@ -449,15 +449,15 @@ def kafka_variant(variant):
     _, classes = jmx_rows(f"{OUT}/{name}-jmx-classes.csv", 0, 1e12)
     res["classes"] = int(classes("java.lang:type=ClassLoading", "LoadedClassCount")[-1])
     data, col = jmx_rows(f"{OUT}/{name}-jmx-requests.csv", res["t0"], res["t1"])
-    produce = col(JMX_PRODUCE, "Count")
+    produced = col(JMX_PRODUCE, "Count")
     fetch = col(JMX_FETCH, "Count")
     span = (data[-1]["time"] - data[0]["time"]) / 1000
     res["p99_ms"] = round(col(JMX_PRODUCE, "99thPercentile")[-1], 2)
     res["p50_ms"] = round(col(JMX_PRODUCE, "50thPercentile")[-1], 2)
     res["mean_ms"] = round(col(JMX_PRODUCE, "Mean")[-1], 3)
-    res["requests_per_s"] = round((produce[-1] - produce[0]) / span, 1)
+    res["requests_per_s"] = round((produced[-1] - produced[0]) / span, 1)
     res["fetch_per_s"] = round((fetch[-1] - fetch[0]) / span, 1)
-    res["truth"] = {"produce": round((produce[-1] - produce[0]) * (res["t1"] - res["t0"]) / span),
+    res["truth"] = {"produce": round((produced[-1] - produced[0]) * (res["t1"] - res["t0"]) / span),
                     "fetch": round((fetch[-1] - fetch[0]) * (res["t1"] - res["t0"]) / span)}
     sh("docker", "cp", "server:/opt/kafka/logs/kafkaServer-gc.log", f"{OUT}/{name}-gc.log")
     res.update(gc_log(f"{OUT}/{name}-gc.log", res["t0"], res["t1"]))
