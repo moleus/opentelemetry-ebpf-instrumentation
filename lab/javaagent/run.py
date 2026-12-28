@@ -31,6 +31,7 @@ IMAGES.update({v: os.environ.get("IMAGE_PATCH", "") for v in "CEFR"})
 T_OBI = int(os.environ.get("T_OBI", "30"))
 T_SETTLE = int(os.environ.get("T_SETTLE", "75"))
 T_GAP = int(os.environ.get("T_GAP", "45"))
+SEQ = 0
 T_RESTART = int(os.environ.get("T_RESTART", "40"))
 WINDOW = int(os.environ.get("WINDOW", "180"))
 HEAP = os.environ.get("HEAP", "2g" if APP == "opensearch" else "1g")
@@ -276,6 +277,9 @@ def window(name, variant, pid, sampler):
     with open(f"{OUT}/{name}-server.log", "w") as f:
         r = subprocess.run(["docker", "logs", "--tail", "400", "server"], capture_output=True, text=True)
         f.write(r.stdout + r.stderr)
+    with open(f"{OUT}/{name}-diag.log", "w") as f:
+        r = subprocess.run(["docker", "logs", "--timestamps", "server"], capture_output=True, text=True)
+        f.writelines(line + "\n" for line in (r.stdout + r.stderr).splitlines() if "OBIDIAG" in line)
     res = {
         "variant": variant, "app": APP, "heap": HEAP, "agent_loaded": loaded, "t0": t0, "t1": t1,
         "rss_mb_mean": round(sum(r["rss"] for r in samples) / len(samples), 1),
@@ -433,7 +437,7 @@ def produce(topic):
 
 
 def kafka_variant(variant):
-    name = f"kafka-{variant}"
+    name = f"kafka-{variant}" + (f"-{SEQ}" if VARIANTS.count(variant) > 1 else "")
     admin = kafka_start()
     for i in range(PRODUCERS):
         client(*admin, "--create", "--topic", f"orders-{i}", "--partitions", "3")
@@ -497,9 +501,29 @@ def cgroup_mb(cid, name):
         return 0
 
 
+def fetch_requests():
+    path = f"{OUT}/fetch-count.csv"
+    jmx_tool(path, [JMX_FETCH], "Count", "--one-time", "true").wait(timeout=60)
+    _, col = jmx_rows(path, 0, 1e12)
+    return int(col(JMX_FETCH, "Count")[-1])
+
+
+def obi_scrape_settled():
+    last = obi_scrape()
+    for _ in range(10):
+        time.sleep(3)
+        now = obi_scrape()
+        if now == last:
+            break
+        last = now
+    return last
+
+
 def executor(name, variant, cycle, read_only=()):
     """One JVM: starts, reads Kafka over TLS as fast as it can, is stopped after EXEC_SECONDS."""
     sh("docker", "rm", "-f", "exec", check=False)
+    fetch0 = fetch_requests()
+    seen0 = obi_scrape_settled() if variant != "A" else {}
     since = time.time()
     cid = sh("docker", "run", "-d", "--name", "exec", "--hostname", "exec", "--network", "lab",
              "--memory", f"{EXEC_LIMIT_MB}m", "--memory-swap", f"{EXEC_LIMIT_MB}m", *read_only,
@@ -550,7 +574,10 @@ def executor(name, variant, cycle, read_only=()):
         res["direct_buffers_max"] = int(max(col(JMX_DIRECT, "Count")))
     except SystemExit as e:
         print(f"  no direct memory samples: {str(e)[:120]}")
+    res["fetch_requests"] = fetch_requests() - fetch0
     if variant != "A":
+        seen = obi_scrape_settled()
+        res["obi"] = {k: round(seen[k] - seen0.get(k, 0)) for k in sorted(seen) if seen[k] - seen0.get(k, 0) > 0}
         for line in obi_log(name).splitlines():
             m = re.match(r"time=(\S+) ", line)
             if not m or stamp(m.group(1)) < since:
@@ -661,7 +688,8 @@ def main():
     if APP != "opensearch":
         kafka_setup_files()
     results = []
-    for v in VARIANTS:
+    global SEQ
+    for SEQ, v in enumerate(VARIANTS):
         if v != "A" and not IMAGES[v]:
             print(f"== {v}: no image, skipped")
             continue
