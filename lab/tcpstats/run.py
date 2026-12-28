@@ -6,6 +6,7 @@ F["conn"] = F["min"] + ["stats_tcp_successful_connections"]
 F["rtt"] = F["conn"] + ["stats_tcp_rtt"]
 F["io"] = F["rtt"] + ["stats_tcp_io"]
 F["dns"] = ["application_red"]
+F["filter"] = F["min"]
 def sh(c, check=True, **k):
     r = subprocess.run(c, shell=True, text=True, capture_output=True, **k)
     if check and r.returncode: print("FAILED", c, r.stdout[-500:], r.stderr[-800:]); sys.exit(1)
@@ -37,6 +38,8 @@ attributes:
 {sel}"""
     if V == "dns":
         cfg += "    dns.lookup.duration: {include: [error.type, dns.question.name]}\ndiscovery:\n  poll_interval: 2s\n  instrument:\n    - exe_path: '*python*'\n"
+    if V == "filter":
+        cfg += "filter:\n  stats:\n    dst.cidr:\n      match: '{region-b,region-c}*'\n"
     (d / "c.yml").write_text(cfg)
     sh(f"docker run -d --name obi --privileged --pid=host --network=host -m 512m -e GOMEMLIMIT=358MiB -e OTEL_EBPF_KUBE_METADATA_ENABLE=false -v {d}:/config:ro -v {r}:/etc/obi-agent:ro -v /sys/kernel/tracing:/sys/kernel/tracing {IMAGE} --config=/config/c.yml")
     for i in range(60):
@@ -109,7 +112,16 @@ print('client: ok',ok,'nxdomain',nx,'no answer',lost)""")
     d = bg("ip netns exec b dnsmasq -d -p 53 --no-resolv --no-hosts --local=/example.com/ --address=/broker.example.com/10.0.0.1".split())
     c = bg(["ip", "netns", "exec", "a", "python3", "/tmp/dq.py"]); time.sleep(11); b = usage()
     print(c.communicate()[0].strip()); cost("DNS queries", b, 6000); time.sleep(8); show("dns metric"); d.kill()
+def filtered():
+    """Failed connects to region-b must stay, failed connects to loopback ("other") must go."""
+    ns("a", "tc qdisc change dev va root netem delay 10ms loss 0%"); ns("b", "tc qdisc change dev vb root netem delay 10ms")
+    c = "import socket\nfor i in range(50):\n  s=socket.socket()\n  try: s.connect(('%s',9999))\n  except OSError: pass\n  s.close()"
+    ns("a", f'python3 -c "{c % "10.202.0.2"}"'); sh(f'python3 -c "{c % "127.0.0.1"}"'); time.sleep(3); show("50 refused connects to region-b, 50 to loopback")
+    L = [l for l in metrics() if "failed" in l]
+    ok = len(L) == 1 and 'dst_cidr="region-b"' in L[0] and L[0].endswith(" 50")
+    print("FILTER", "PASS" if ok else "FAIL"); sys.exit(not ok)
 link(); agent()
 if V == "dns": dns()
+elif V == "filter": filtered()
 else: slow_link(); storm(); bulk()
 print(sh("docker logs obi 2>&1 | grep -i -E 'level=(warn|error)' | head -8", check=False))
