@@ -55,6 +55,8 @@ start() { # <javaagent.instrument YAML or empty>
 
 expect() { # <name> <pid> <yes|no>
   local jvm=no jar=no
+  # the JVM warns before it has the jar open
+  if [[ $3 == yes ]]; then wait_for 30 "$1 agent jar" jar_open "$2"; fi
   has_agent "$1" && jvm=yes
   jar_open "$2" && jar=yes
   echo "RESULT $1 pid=$2 jvm_reports_agent=$jvm agent_jar_in_process=$jar want=$3"
