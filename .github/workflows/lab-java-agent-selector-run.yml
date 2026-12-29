@@ -1,0 +1,33 @@
+# Lab: two JVMs under the image named in lab/javaagent-selector/image.
+name: lab-java-agent-selector-run
+on:
+  push:
+    branches: ['lab-java-agent-selector']
+    paths: ['lab/javaagent-selector/image', '.github/workflows/lab-java-agent-selector-run.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: sudo apt-get update -qq && sudo apt-get install -qq ripgrep
+      - name: Two JVMs
+        run: bash lab/javaagent-selector/run.sh "$(cat lab/javaagent-selector/image)"
