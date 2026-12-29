@@ -29,6 +29,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - run: sudo apt-get update -qq && sudo apt-get install -qq ripgrep
+      # the script reads the dynamic agent warning, which JDK 17 does not print
+      - name: Use JDK 21
+        run: |
+          home=$(printenv "JAVA_HOME_21_${RUNNER_ARCH}")
+          echo "$home/bin" >> "$GITHUB_PATH"
       - name: Two JVMs
         run: bash lab/javaagent-selector/run.sh "$(cat lab/javaagent-selector/image)"
       - name: Control, the parent commit image, no selector
