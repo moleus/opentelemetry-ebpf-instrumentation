@@ -14,7 +14,9 @@ wait_for() { # <seconds> <description> <command...>
   until "$@"; do
     if ((SECONDS > deadline)); then
       echo "TIMEOUT: $what"
-      docker logs obi 2>&1 | tail -80
+      docker logs obi 2>&1 | rg -v 'docker' | rg -i 'java|attach|level=(WARN|ERROR)|instrument' | tail -60
+      tail -n 20 "$OUT"/*.log
+      java -version
       exit 1
     fi
     sleep 1
@@ -69,6 +71,7 @@ wait_for 120 "beta agent" has_agent beta
 expect alpha "$ALPHA" yes
 expect beta "$BETA" yes
 
+[[ ${2:-} == control ]] && exit $FAILED
 echo "=== 2: by command line: only alpha"
 start $'  instrument:\n  - cmd_args: "*jvm-alpha*"\n'
 wait_for 120 "alpha agent" has_agent alpha
