@@ -189,14 +189,8 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 					}
 
 					var javaTarget *javaagent.InjectionTarget
-					if javaInjections != nil && instr.Obj.Type == svc.InstrumentableJava {
-						target, err := javaagent.InjectionTargetFrom(&instr.Obj)
-						if err != nil {
-							ta.log.Warn("unable to capture stable java injection target, Java TLS telemetry will not work",
-								"pid", instr.Obj.FileInfo.Pid(), "error", err)
-						} else {
-							javaTarget = &target
-						}
+					if javaInjections != nil && !instr.Obj.FileInfo.ServiceAttrs().SkipJavaAgent {
+						javaTarget = ta.javaTarget(&instr.Obj)
 					}
 
 					if ok := ta.getTracer(ctx, &instr.Obj); ok {
@@ -229,6 +223,14 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 					if instr.Obj.FileInfo.ELF() != nil {
 						_ = instr.Obj.FileInfo.ELF().Close()
 					}
+				case EventJavaAgentSelected:
+					if javaInjections != nil {
+						// set by the creation of the process, which is handled before this event
+						instr.Obj.Type = instr.Obj.FileInfo.SDKLanguage()
+						if target := ta.javaTarget(&instr.Obj); target != nil {
+							javaInjections.enqueue(*target)
+						}
+					}
 				case EventDeleted:
 					if dotnetSessions != nil {
 						dotnetSessions.Remove(instr.Obj.FileInfo)
@@ -242,6 +244,22 @@ func (ta *traceAttacher) attacherLoop(_ context.Context) (swarm.RunFunc, error) 
 			}
 		})
 	}, nil
+}
+
+// javaTarget returns nil for a process that cannot get the Java agent.
+func (ta *traceAttacher) javaTarget(ie *ebpf.Instrumentable) *javaagent.InjectionTarget {
+	if ie.Type != svc.InstrumentableJava {
+		return nil
+	}
+
+	target, err := javaagent.InjectionTargetFrom(ie)
+	if err != nil {
+		ta.log.Warn("unable to capture stable java injection target, Java TLS telemetry will not work",
+			"pid", ie.FileInfo.Pid(), "error", err)
+		return nil
+	}
+
+	return &target
 }
 
 func syncServiceMetadata(dst, src *exec.FileInfo) {

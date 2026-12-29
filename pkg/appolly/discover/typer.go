@@ -208,6 +208,7 @@ func (t *typer) makeServiceAttrs(processMatch *ProcessMatch) svc.Attrs {
 		SamplerConfig:      samplerConfig,
 		Features:           svcFeatures,
 		LogEnricherEnabled: processMatch.LogEnricherEnabled(),
+		SkipJavaAgent:      processMatch.SkipJavaAgent,
 		Exceptions:         exceptions,
 		JobTraces:          jobTraces,
 		SDKLanguage:        svc.InstrumentableGeneric,
@@ -272,6 +273,8 @@ func (t *typer) FilterClassify(evs []Event[ProcessMatch]) []Event[ebpf.Instrumen
 	var out []Event[ebpf.Instrumentable]
 
 	elfs := make([]*exec.FileInfo, 0, len(evs))
+	// Sent after the creations of this batch, which may include their process.
+	var javaSelected []Event[ebpf.Instrumentable]
 	// Record the whole batch before looking up ancestors.
 	for i := range evs {
 		ev := &evs[i]
@@ -281,6 +284,13 @@ func (t *typer) FilterClassify(evs []Event[ProcessMatch]) []Event[ebpf.Instrumen
 				out = append(out, Event[ebpf.Instrumentable]{
 					Type: EventUpdated,
 					Obj:  ebpf.Instrumentable{FileInfo: fInfo, SamplerConfig: samplingConfig(ev.Obj)},
+				})
+			}
+		case EventJavaAgentSelected:
+			if fInfo, ok := t.currentPids[ev.Obj.Process.Pid]; ok {
+				javaSelected = append(javaSelected, Event[ebpf.Instrumentable]{
+					Type: EventJavaAgentSelected,
+					Obj:  ebpf.Instrumentable{FileInfo: fInfo},
 				})
 			}
 		case EventCreated:
@@ -312,7 +322,7 @@ func (t *typer) FilterClassify(evs []Event[ProcessMatch]) []Event[ebpf.Instrumen
 			"exec", inst.FileInfo.CmdExePath(), "pid", inst.FileInfo.Pid())
 		out = append(out, Event[ebpf.Instrumentable]{Type: EventCreated, Obj: inst})
 	}
-	return out
+	return append(out, javaSelected...)
 }
 
 // asInstrumentable classifies the discovered process.

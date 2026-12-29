@@ -53,6 +53,7 @@ func criteriaMatcherProvider(
 		Criteria:            configCriteria,
 		ExcludeCriteria:     ExcludingCriteria(cfg),
 		LogEnricherCriteria: LogEnricherFindingCriteria(cfg),
+		JavaAgentCriteria:   JavaAgentFindingCriteria(cfg),
 		ProcessHistory:      map[app.PID]ProcessMatch{},
 		Input:               input.Subscribe(msg.SubscriberName("discover.CriteriaMatcher")),
 		Output:              output,
@@ -71,9 +72,11 @@ type Matcher struct {
 	Criteria            []services.Selector
 	ExcludeCriteria     []services.Selector
 	LogEnricherCriteria []services.Selector
+	JavaAgentCriteria   []services.Selector
 	// ProcessHistory keeps track of the processes that have been already matched and submitted for
 	// instrumentation.
-	// Without criteria updates, this avoids inspecting matched processes again when they open new ports.
+	// Without criteria updates, this avoids inspecting matched processes again when they open new ports,
+	// except those that javaagent.instrument has not selected yet.
 	ProcessHistory   map[app.PID]ProcessMatch
 	Input            <-chan []Event[ProcessAttrs]
 	Output           *msg.Queue[[]Event[ProcessMatch]]
@@ -92,6 +95,8 @@ type ProcessMatch struct {
 	LogEnricherCriteria []services.Selector
 	Process             *services.ProcessInfo
 	SamplerConfig       *services.SamplerConfig
+	// SkipJavaAgent is set when javaagent.instrument does not select the process.
+	SkipJavaAgent bool
 	// DynamicSelectorPID is the runtime dynamic-selection owner PID. It is set by DynamicMatcher
 	// on direct matches and inherited unchanged by child processes matched via PPid. CriteriaMatcher
 	// leaves it zero so static discovery continues to use ProcPID downstream.
@@ -223,7 +228,10 @@ func (m *Matcher) matchCriteria(obj ProcessAttrs, proc *services.ProcessInfo, fi
 		m.Log.Debug("found process", "pid", proc.Pid, "comm", proc.ExePath, "metadata",
 			obj.metadata, "podLabels", obj.podLabels, "criteria", criteria, "logEnricherCriteria", logEnricherCriteria)
 
-		return &ProcessMatch{Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc, SamplerConfig: m.samplerConfig}
+		return &ProcessMatch{
+			Criteria: criteria, LogEnricherCriteria: logEnricherCriteria, Process: proc, SamplerConfig: m.samplerConfig,
+			SkipJavaAgent: !m.javaAgentSelected(&obj, proc),
+		}
 	}
 
 	if len(logEnricherCriteria) > 0 {
@@ -242,6 +250,13 @@ func (m *Matcher) matchCriteria(obj ProcessAttrs, proc *services.ProcessInfo, fi
 }
 
 func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Selector) (Event[ProcessMatch], bool) {
+	if ev, ok := m.matchInstrumented(obj, findingCriteria); ok {
+		return ev, true
+	}
+	return m.selectJavaAgent(obj)
+}
+
+func (m *Matcher) matchInstrumented(obj ProcessAttrs, findingCriteria []services.Selector) (Event[ProcessMatch], bool) {
 	tracked := m.alreadyMatched(obj.pid)
 	if tracked && m.observed == nil {
 		return Event[ProcessMatch]{}, false
@@ -283,6 +298,7 @@ func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Sel
 		m.Log.Debug("found process by matching the process parent id", "pid", proc.Pid, "ppid", proc.PPid, "comm", proc.ExePath, "metadata", obj.metadata)
 
 		procMatch.Process = proc
+		procMatch.SkipJavaAgent = !m.javaAgentSelected(&obj, proc)
 
 		m.ProcessHistory[obj.pid] = procMatch
 
@@ -296,6 +312,37 @@ func (m *Matcher) filterCreated(obj ProcessAttrs, findingCriteria []services.Sel
 		return m.filterDeleted(obj)
 	}
 	return Event[ProcessMatch]{}, false
+}
+
+func (m *Matcher) javaAgentSelected(obj *ProcessAttrs, proc *services.ProcessInfo) bool {
+	return len(m.JavaAgentCriteria) == 0 || slices.ContainsFunc(m.JavaAgentCriteria, func(criterion services.Selector) bool {
+		return m.matchProcess(obj, proc, criterion)
+	})
+}
+
+// selectJavaAgent reports an instrumented process that matches javaagent.instrument
+// only now, for example after a change of its pod labels or open ports. The agent
+// cannot be unloaded, so a selected process stays selected.
+func (m *Matcher) selectJavaAgent(obj ProcessAttrs) (Event[ProcessMatch], bool) {
+	procMatch, ok := m.ProcessHistory[obj.pid]
+	if !ok || !procMatch.SkipJavaAgent {
+		return Event[ProcessMatch]{}, false
+	}
+
+	proc, err := m.processInfo(obj)
+	if err != nil {
+		m.Log.Debug("can't get information for process", "pid", obj.pid, "error", err)
+		return Event[ProcessMatch]{}, false
+	}
+
+	if !m.javaAgentSelected(&obj, proc) || m.isExcluded(&obj, proc) {
+		return Event[ProcessMatch]{}, false
+	}
+
+	procMatch.SkipJavaAgent = false
+	m.ProcessHistory[obj.pid] = procMatch
+
+	return Event[ProcessMatch]{Type: EventJavaAgentSelected, Obj: procMatch}, true
 }
 
 func (m *Matcher) filterDeleted(obj ProcessAttrs) (Event[ProcessMatch], bool) {
@@ -483,6 +530,16 @@ func LogEnricherFindingCriteria(cfg *obi.Config) []services.Selector {
 	}
 
 	return selectors
+}
+
+// JavaAgentFindingCriteria returns the javaagent.instrument criteria.
+func JavaAgentFindingCriteria(cfg *obi.Config) []services.Selector {
+	if !cfg.Java.Enabled {
+		return nil
+	}
+
+	// Normalization writes into the entries, and the configuration must stay as loaded.
+	return NormalizeGlobCriteria(slices.Clone(cfg.Java.Instrument))
 }
 
 // FindingCriteria returns discovery criteria from config.

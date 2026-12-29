@@ -398,7 +398,7 @@ func TestWatcherStartupPortScans(t *testing.T) {
 			cfg, err := obi.LoadConfig(bytes.NewBufferString(tc.config))
 			require.NoError(t, err)
 			acc := pollAccounter{
-				cfg: cfg, findingCriteria: FindingCriteria(cfg), logCriteria: LogEnricherFindingCriteria(cfg), fetchPorts: true,
+				cfg: cfg, findingCriteria: FindingCriteria(cfg), portCriteria: LogEnricherFindingCriteria(cfg), fetchPorts: true,
 			}
 			acc.refreshPortCriteria()
 			portReads := 0

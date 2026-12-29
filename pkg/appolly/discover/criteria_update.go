@@ -255,6 +255,13 @@ func (m *Matcher) refresh(ctx context.Context, update services.CriteriaUpdate) e
 	for pid, previous := range m.ProcessHistory {
 		replacement, retained := next.ProcessHistory[pid]
 		if retained {
+			// Cached attributes may not repeat an earlier javaagent.instrument match.
+			if !previous.SkipJavaAgent {
+				replacement.SkipJavaAgent = false
+			} else if !replacement.SkipJavaAgent {
+				events = append(events, Event[ProcessMatch]{Type: EventJavaAgentSelected, Obj: replacement})
+			}
+			next.ProcessHistory[pid] = replacement
 			matchingSettings := sameFixedSettings(matchingSettings(previous.Criteria), matchingSettings(replacement.Criteria))
 			if !matchingSettings ||
 				previous.LogEnricherEnabled() != replacement.LogEnricherEnabled() {

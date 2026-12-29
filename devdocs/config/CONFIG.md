@@ -444,6 +444,7 @@ AvoidedServicesConfig controls the avoided-services internal metric.
 | `javaagent.debug` | `boolean` | `OTEL_EBPF_JAVAAGENT_DEBUG` | `false` |  |  |  |
 | `javaagent.debug_instrumentation` | `boolean` | `OTEL_EBPF_JAVAAGENT_DEBUG_INSTRUMENTATION` | `false` |  |  |  |
 | `javaagent.enabled` | `boolean` | `OTEL_EBPF_JAVAAGENT_ENABLED` | `true` |  |  | Turns on the Java injector agent, used for TLS tracing, virtual thread correlation, and agent-backed runtime metrics. Setting it to false disables GC duration, class, thread, and CPU runtime metrics. HotSpot memory metrics remain available. |
+| `javaagent.instrument` | [`GlobAttributes`](#globattributes)[] |  |  |  |  | Limits the Java agent to the instrumented JVMs that match one of these criteria. If empty, every instrumented JVM gets the agent. |
 
 ## `jvm_runtime_metrics`
 

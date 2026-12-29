@@ -1105,6 +1105,23 @@ func TestConfigValidate_error(t *testing.T) {
 	}
 }
 
+func TestConfigValidateJavaAgentInstrument(t *testing.T) {
+	load := func(instrument string) *Config {
+		cfg, err := LoadConfig(bytes.NewBufferString("trace_printer: text\nopen_port: 8080\njavaagent:\n  instrument:\n" + instrument))
+		require.NoError(t, err)
+		return cfg
+	}
+
+	cfg := load("    - k8s_namespace: search\n    - exe_path: \"*/java\"\n")
+	require.NoError(t, cfg.ValidateStatic())
+	require.Len(t, cfg.Java.Instrument, 2)
+	assert.True(t, cfg.Java.Instrument[0].Metadata["k8s_namespace"].MatchString("search"))
+	assert.True(t, cfg.Java.Instrument[1].Path.MatchString("/usr/bin/java"))
+
+	require.ErrorContains(t, load("    - k8s_namespce: search\n").ValidateStatic(), "javaagent.instrument")
+	require.ErrorContains(t, load("    - name: search\n").ValidateStatic(), "javaagent.instrument")
+}
+
 func TestConfigValidateDiscovery(t *testing.T) {
 	userConfig := bytes.NewBufferString(`trace_printer: text
 discovery:

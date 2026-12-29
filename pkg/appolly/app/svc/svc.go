@@ -154,6 +154,8 @@ type Attrs struct {
 	JobTraces bool
 
 	LogEnricherEnabled bool
+	// SkipJavaAgent keeps the Java agent out of a JVM that javaagent.instrument does not select.
+	SkipJavaAgent bool
 
 	CustomInRouteMatcher  route.Matcher
 	CustomOutRouteMatcher route.Matcher

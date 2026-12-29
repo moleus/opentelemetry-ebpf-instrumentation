@@ -1690,6 +1690,10 @@
           "description": "Turns on the Java injector agent, used for TLS tracing, virtual thread correlation, and agent-backed runtime metrics. Setting it to false disables GC duration, class, thread, and CPU runtime metrics. HotSpot memory metrics remain available.",
           "default": true,
           "x-env-var": "OTEL_EBPF_JAVAAGENT_ENABLED"
+        },
+        "instrument": {
+          "$ref": "#/$defs/GlobDefinitionCriteria",
+          "description": "Limits the Java agent to the instrumented JVMs that match one of these criteria. If empty, every instrumented JVM gets the agent."
         }
       },
       "type": "object"

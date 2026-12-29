@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,8 @@ const (
 	// EventExecutableReplaced retires instrumentation while retaining the process's selection.
 	EventExecutableReplaced
 	EventUpdated
+	// EventJavaAgentSelected adds the Java agent to an already instrumented process.
+	EventJavaAgentSelected
 )
 
 type Event[T any] struct {
@@ -130,7 +133,7 @@ func ProcessWatcherWithCriteriaUpdates(
 		bpfWatcherEnabled: false, // async set by listening on the bpfWatchEvents channel
 		stateMux:          sync.Mutex{},
 		findingCriteria:   findingCriteria,
-		logCriteria:       LogEnricherFindingCriteria(cfg),
+		portCriteria:      slices.Concat(LogEnricherFindingCriteria(cfg), JavaAgentFindingCriteria(cfg)),
 		ebpfContext:       ebpfContext,
 		rescan:            rescan,
 		criteriaUpdates:   updates,
@@ -173,11 +176,12 @@ type pollAccounter struct {
 	forceRescan       bool
 	portsOfInterest   services.IntEnum
 	findingCriteria   []services.Selector
-	logCriteria       []services.Selector
-	criteriaUpdates   *services.CriteriaUpdates
-	output            *msg.Queue[[]Event[ProcessAttrs]]
-	ebpfContext       *ebpfcommon.EBPFEventContext
-	rescan            ProcessWatcherRescan
+	// portCriteria are the other selection rules whose ports must be watched.
+	portCriteria    []services.Selector
+	criteriaUpdates *services.CriteriaUpdates
+	output          *msg.Queue[[]Event[ProcessAttrs]]
+	ebpfContext     *ebpfcommon.EBPFEventContext
+	rescan          ProcessWatcherRescan
 	// pidsMu protects pids, pidPorts, and rescanPIDs across rescans and snapshots.
 	pidsMu sync.Mutex
 }
@@ -333,7 +337,7 @@ func (pa *pollAccounter) refreshPortCriteria() {
 		ports.Ranges = append(ports.Ranges, pa.cfg.Port.Ranges...)
 	}
 
-	for _, criteria := range [][]services.Selector{include, exclude, pa.logCriteria} {
+	for _, criteria := range [][]services.Selector{include, exclude, pa.portCriteria} {
 		for _, selector := range criteria {
 			ports.Ranges = append(ports.Ranges, selector.GetOpenPorts().Ranges...)
 		}

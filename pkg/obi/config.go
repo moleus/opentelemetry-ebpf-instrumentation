@@ -794,6 +794,9 @@ type JavaConfig struct {
 	Debug                bool          `yaml:"debug" env:"OTEL_EBPF_JAVAAGENT_DEBUG"`
 	DebugInstrumentation bool          `yaml:"debug_instrumentation" env:"OTEL_EBPF_JAVAAGENT_DEBUG_INSTRUMENTATION"`
 	Timeout              time.Duration `yaml:"attach_timeout" env:"OTEL_EBPF_JAVAAGENT_ATTACH_TIMEOUT" validate:"gte=0"`
+	// Instrument limits the Java agent to the instrumented JVMs that match one of
+	// these criteria. If empty, every instrumented JVM gets the agent.
+	Instrument services.GlobDefinitionCriteria `yaml:"instrument"`
 }
 
 type JVMRuntimeMetricsConfig struct {
@@ -887,6 +890,10 @@ func (c *Config) validate(context validationContext) error {
 
 	if err := c.EBPF.LogEnricher.Validate(); err != nil {
 		return ConfigError(err.Error())
+	}
+
+	if err := c.Java.Instrument.Validate(); err != nil {
+		return ConfigError("error in javaagent.instrument YAML property: " + err.Error())
 	}
 
 	if c.JVMRuntimeMetrics.SamplingInterval <= 0 {
