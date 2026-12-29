@@ -1,0 +1,56 @@
+# Lab: check the Go code and the generated config files of the commit named in lab/javaagent-selector/unit-ref.
+name: lab-java-agent-selector
+on:
+  push:
+    branches: ['lab-java-agent-selector']
+    paths: ['lab/javaagent-selector/unit-ref', '.github/workflows/lab-java-agent-selector.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-java-agent-selector
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ref
+        run: echo "sha=$(cat lab/javaagent-selector/unit-ref)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/generate-bpf
+        with:
+          artifact-name: lab-bpf-generated-${{ github.run_id }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Generated config files
+        run: |
+          make generate-config-schema
+          git diff > /tmp/config.patch
+          git diff --stat
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: config-patch
+          path: /tmp/config.patch
+      - name: Config checks
+        run: make check-config-schema check-config-v2-artifacts
+      - name: Vet
+        run: go vet ./pkg/obi/ ./pkg/appolly/... ./pkg/internal/java/ ./internal/config/... ./cmd/...
+      - name: Unit tests
+        run: go test -count=1 ./pkg/obi/ ./pkg/appolly/... ./pkg/internal/java/ ./internal/config/... ./cmd/...
+      - name: Selector tests
+        if: always()
+        run: go test -count=1 -v -run 'JavaAgent' ./pkg/obi/ ./pkg/appolly/discover/
+      - name: Lint
+        if: always()
+        run: make lint
