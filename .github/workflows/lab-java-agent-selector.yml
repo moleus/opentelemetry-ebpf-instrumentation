@@ -53,4 +53,4 @@ jobs:
         run: go test -count=1 -v -run 'JavaAgent' ./pkg/obi/ ./pkg/appolly/discover/
       - name: Lint
         if: always()
-        run: make lint
+        run: go tool -modfile="$PWD/internal/tools/go.mod" golangci-lint run ./pkg/appolly/... ./pkg/obi/... --timeout=10m
